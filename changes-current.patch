@@ -1,0 +1,1828 @@
+--- a/Ath10k Connectivity/Ath10k_ConnectivityApp.swift
++++ b/Ath10k Connectivity/Ath10k_ConnectivityApp.swift
+@@ -43,9 +43,9 @@
+     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+         if !model.usesAgent && (model.canDisconnect || model.canCancel) {
+             let alert = NSAlert()
+-            alert.messageText = "Encerrar a conexão Wi-Fi?"
+-            alert.informativeText = "O app mantém a autenticação e a renovação das chaves. Sair encerra a conexão."
+-            alert.addButton(withTitle: "Sair"); alert.addButton(withTitle: "Cancelar")
++            alert.messageText = L10n.text("Encerrar a conexão Wi-Fi?")
++            alert.informativeText = L10n.text("O app mantém a autenticação e a renovação das chaves. Sair encerra a conexão.")
++            alert.addButton(withTitle: L10n.text("Sair")); alert.addButton(withTitle: L10n.text("Cancelar"))
+             if alert.runModal() != .alertFirstButtonReturn { return .terminateCancel }
+         }
+         return .terminateNow
+@@ -91,26 +91,26 @@
+     @ObservedObject var model: NetworkModel
+     let openMain: @MainActor () -> Void
+     var body: some View {
+-        Text(model.linkUp ? model.connectedSSID : "Wi-Fi desconectado")
++        Text(model.linkUp ? model.connectedSSID : L10n.text("Wi-Fi desconectado"))
+         if model.linkUp {
+-            Text(model.addresses.ipv4.first ?? (model.addresses.ipv6.first ?? "Aguardando endereço IP…"))
+-            Text(model.internet.rawValue)
+-            Button("Desconectar") { model.disconnect() }.disabled(!model.canDisconnect)
+-        } else if model.canCancel { Button("Cancelar conexão") { model.cancel() } }
++            Text(model.addresses.ipv4.first ?? (model.addresses.ipv6.first ?? L10n.text("Aguardando endereço IP…")))
++            Text(model.internet.localizedDescription)
++            Button(L10n.text("Desconectar")) { model.disconnect() }.disabled(!model.canDisconnect)
++        } else if model.canCancel { Button(L10n.text("Cancelar conexão")) { model.cancel() } }
+         Divider()
+         ForEach(Array(model.sortedNetworks.prefix(20))) { network in
+             Button {
+                 if !model.connectFromMenu(network) { openMain() }
+             } label: {
+-                Label("\(network.name) · \(network.band) · canal \(network.channel)", systemImage: network.secure ? "lock.fill" : "wifi")
++                Label(L10n.format("%@ · %@ · canal %ld", network.name, network.band, network.channel), systemImage: network.secure ? "lock.fill" : "wifi")
+             }.disabled(!network.connectable)
+         }
+-        if model.networks.isEmpty { Text(model.scanning ? "Pesquisando redes…" : "Nenhuma rede disponível") }
+-        Button(model.scanning ? "Cancelar busca" : "Pesquisar redes") { model.refresh() }.disabled(!model.available)
+-        if model.autoJoinPaused { Button("Retomar conexão automática") { model.resumeAutoJoin() } }
++        if model.networks.isEmpty { Text(model.scanning ? L10n.text("Pesquisando redes…") : L10n.text("Nenhuma rede disponível")) }
++        Button(model.scanning ? L10n.text("Cancelar busca") : L10n.text("Pesquisar redes")) { model.refresh() }.disabled(!model.available)
++        if model.autoJoinPaused { Button(L10n.text("Retomar conexão automática")) { model.resumeAutoJoin() } }
+         Divider()
+-        Button("Redes, preferências e diagnóstico…") { openMain() }
+-        Button("Sobre Ath10k Connectivity") { NSApp.orderFrontStandardAboutPanel(nil); NSApp.activate(ignoringOtherApps: true) }
+-        Button("Sair do Ath10k Connectivity") { NSApp.terminate(nil) }
++        Button(L10n.text("Redes, preferências e diagnóstico…")) { openMain() }
++        Button(L10n.text("Sobre Ath10k Connectivity")) { NSApp.orderFrontStandardAboutPanel(nil); NSApp.activate(ignoringOtherApps: true) }
++        Button(L10n.text("Sair do Ath10k Connectivity")) { NSApp.terminate(nil) }
+     }
+ }
+--- a/Ath10k Connectivity/ConnectionAgent.swift
++++ b/Ath10k Connectivity/ConnectionAgent.swift
+@@ -114,7 +114,7 @@
+     init(model: NetworkModel) { self.model = model }
+     func start() {
+         do { try AgentRegistration.installIfNeeded() }
+-        catch { model?.status = "Não foi possível iniciar o serviço de Wi-Fi: \(error.localizedDescription)"; retryAt = Date().addingTimeInterval(5); return }
++        catch { model?.status = L10n.format("Não foi possível iniciar o serviço de Wi-Fi: %@", error.localizedDescription); retryAt = Date().addingTimeInterval(5); return }
+         open()
+     }
+     private func open() {
+@@ -130,7 +130,7 @@
+         guard current == generation else { return }
+         generation &+= 1; let old = connection; connection = nil; trusted = false; polling = false; old?.invalidate()
+         model?.available = false; model?.canConnect = false; model?.canDisconnect = false; model?.canCancel = false
+-        model?.status = "Aguardando o serviço de Wi-Fi…"; retryAt = Date().addingTimeInterval(2)
++        model?.status = L10n.text("Aguardando o serviço de Wi-Fi…"); retryAt = Date().addingTimeInterval(2)
+     }
+     private func receive(_ data: Data?, generation current: UInt64, fromPoll: Bool) {
+         guard current == generation, let value = connection else { return }
+@@ -172,7 +172,9 @@
+         let stamp = (attributes[.modificationDate] as? Date)?.timeIntervalSince1970 ?? 0
+         let configuration: [String: Any] = [
+             "Label": ConnectionAgentServer.name, "ProgramArguments": [executable.path, "--agent", "--generation", String(stamp)],
+-            "MachServices": [ConnectionAgentServer.name: true], "RunAtLoad": true, "KeepAlive": true,
++            "MachServices": [ConnectionAgentServer.name: true],
++            // The headless service must use the GUI’s effective app language.
++            "EnvironmentVariables": ["ATH10K_APP_LANGUAGE": L10n.language], "RunAtLoad": true, "KeepAlive": true,
+             "ProcessType": "Background", "ThrottleInterval": 5, "LimitLoadToSessionType": "Aqua"
+         ]
+         let bytes = try PropertyListSerialization.data(fromPropertyList: configuration, format: .xml, options: 0)
+--- a/Ath10k Connectivity/ContentView.swift
++++ b/Ath10k Connectivity/ContentView.swift
+@@ -14,14 +14,14 @@
+                 Image(nsImage: NSApp.applicationIconImage).resizable().frame(width: 54, height: 54)
+                 VStack(alignment: .leading, spacing: 4) {
+                     Text("Ath10k Connectivity").font(.title2.bold())
+-                    Text(model.linkUp ? model.connectedSSID : "Seu adaptador, suas redes.").foregroundStyle(.secondary)
++                    Text(model.linkUp ? model.connectedSSID : L10n.text("Seu adaptador, suas redes.")).foregroundStyle(.secondary)
+                 }
+                 Spacer()
+-                Label(model.linkUp ? "Associado" : "Desconectado", systemImage: model.linkUp ? "wifi" : "wifi.slash")
++                Label(model.linkUp ? L10n.text("Associado") : L10n.text("Desconectado"), systemImage: model.linkUp ? "wifi" : "wifi.slash")
+                     .foregroundStyle(model.linkUp ? Color.green : Color.secondary)
+             }
+-            Picker("Página", selection: $tab) {
+-                Text("Redes").tag(0); Text("Redes conhecidas").tag(1); Text("Preferências").tag(2)
++            Picker(L10n.text("Página"), selection: $tab) {
++                Text(L10n.text("Redes")).tag(0); Text(L10n.text("Redes conhecidas")).tag(1); Text(L10n.text("Preferências")).tag(2)
+             }.pickerStyle(.segmented)
+             if tab == 0 { networks }
+             else if tab == 1 { savedNetworks }
+@@ -36,33 +36,33 @@
+                                 .font(.caption).foregroundStyle(.secondary)
+                             if !model.addresses.ipv4.isEmpty { Text("IPv4: " + model.addresses.ipv4.joined(separator: ", ")).font(.caption.monospaced()).textSelection(.enabled) }
+                             if !model.addresses.ipv6.isEmpty { Text("IPv6: " + model.addresses.ipv6.joined(separator: ", ")).font(.caption.monospaced()).textSelection(.enabled) }
+-                            if !model.addresses.router.isEmpty { Text("Roteador: " + model.addresses.router).font(.caption.monospaced()).textSelection(.enabled) }
+-                            if model.internet == .portal { Button("Abrir página de autenticação") { model.openPortal() } }
++                            if !model.addresses.router.isEmpty { Text(L10n.format("Roteador: %@", model.addresses.router)).font(.caption.monospaced()).textSelection(.enabled) }
++                            if model.internet == .portal { Button(L10n.text("Abrir página de autenticação")) { model.openPortal() } }
+                         }
+                     }.frame(maxWidth: .infinity, alignment: .leading)
+                 }.padding(6)
+             }
+             if !model.credentialMessage.isEmpty { Text(model.credentialMessage).font(.caption).textSelection(.enabled) }
+-            DisclosureGroup("Diagnóstico") {
++            DisclosureGroup(L10n.text("Diagnóstico")) {
+                 VStack(alignment: .leading, spacing: 8) {
+                     Text(model.diagnostics).font(.caption.monospaced()).textSelection(.enabled)
+                     HStack {
+-                        Button("Copiar diagnóstico sem dados da rede") { model.copyDiagnostics() }
+-                        Button("Recuperar driver") { model.recover() }
++                        Button(L10n.text("Copiar diagnóstico sem dados da rede")) { model.copyDiagnostics() }
++                        Button(L10n.text("Recuperar driver")) { model.recover() }
+                     }
+                 }.frame(maxWidth: .infinity, alignment: .leading).padding(.top, 8)
+             }
+-            Text("\(appVersion) · WPA2-Personal/AES e redes abertas · Fechar a janela mantém a conexão na barra de menus.")
++            Text(L10n.format("%@ · WPA2-Personal/AES e redes abertas · Fechar a janela mantém a conexão na barra de menus.", appVersion))
+                 .font(.caption2).foregroundStyle(.secondary)
+         }.padding(24).frame(minWidth: 760, minHeight: 640)
+     }
+     private var networks: some View {
+         VStack(alignment: .leading, spacing: 12) {
+             HStack {
+-                Text("Redes disponíveis").font(.headline)
++                Text(L10n.text("Redes disponíveis")).font(.headline)
+                 if model.scanning { ProgressView().controlSize(.small) }
+                 Spacer()
+-                Button(model.scanning ? "Cancelar busca" : "Pesquisar redes") { model.refresh() }
++                Button(model.scanning ? L10n.text("Cancelar busca") : L10n.text("Pesquisar redes")) { model.refresh() }
+                     .disabled(!model.available || (!model.editing && !model.linkUp))
+             }
+             List(selection: $model.selection) {
+@@ -80,7 +80,7 @@
+                         }
+                         Spacer()
+                         VStack(alignment: .trailing, spacing: 4) {
+-                            Text("\(network.band) · Canal \(network.channel)")
++                            Text(L10n.format("%@ · Canal %ld", network.band, network.channel))
+                             Text(network.security + (network.dfs ? " · DFS" : "")).font(.caption).foregroundStyle(.secondary)
+                             Text(network.signalText).font(.caption2).foregroundStyle(.secondary)
+                         }
+@@ -91,67 +91,67 @@
+                 if model.networks.isEmpty {
+                     VStack(spacing: 8) {
+                         Image(systemName: "wifi.magnifyingglass").font(.largeTitle)
+-                        Text(model.scanning ? "Pesquisando redes…" : "Nenhuma rede disponível")
+-                        Text("A busca inicial pode levar cerca de 35 segundos.").font(.caption)
++                        Text(model.scanning ? L10n.text("Pesquisando redes…") : L10n.text("Nenhuma rede disponível"))
++                        Text(L10n.text("A busca inicial pode levar cerca de 35 segundos.")).font(.caption)
+                     }.foregroundStyle(.secondary).allowsHitTesting(false)
+                 }
+             }
+             if model.selected?.hidden == true {
+-                TextField("Nome exato da rede oculta (SSID)", text: $model.hiddenSSID)
++                TextField(L10n.text("Nome exato da rede oculta (SSID)"), text: $model.hiddenSSID)
+                     .textFieldStyle(.roundedBorder).disabled(!model.editing || !model.hiddenSSIDAvailable)
+-                Text("O nome será usado somente para o BSSID selecionado. A busca permanece passiva.")
++                Text(L10n.text("O nome será usado somente para o BSSID selecionado. A busca permanece passiva."))
+                     .font(.caption).foregroundStyle(.secondary)
+             }
+             HStack {
+                 if model.selected?.secure == true {
+-                    SecureField("Senha WPA2 (vazio: usar Keychain)", text: $model.password)
++                    SecureField(L10n.text("Senha WPA2 (vazio: usar Keychain)"), text: $model.password)
+                         .textFieldStyle(.roundedBorder).disabled(!model.editing)
+                         .onSubmit { if model.canConnect { model.connect() } }
+-                } else { Text(model.selected == nil ? "Selecione uma rede" : "Rede aberta: sem senha").foregroundStyle(.secondary) }
++                } else { Text(model.selected == nil ? L10n.text("Selecione uma rede") : L10n.text("Rede aberta: sem senha")).foregroundStyle(.secondary) }
+                 Spacer()
+-                if model.canDisconnect { Button("Desconectar") { model.disconnect() } }
+-                else if model.canCancel { Button("Cancelar conexão") { model.cancel() } }
+-                Button("Conectar") { model.connect() }.buttonStyle(.borderedProminent)
++                if model.canDisconnect { Button(L10n.text("Desconectar")) { model.disconnect() } }
++                else if model.canCancel { Button(L10n.text("Cancelar conexão")) { model.cancel() } }
++                Button(L10n.text("Conectar")) { model.connect() }.buttonStyle(.borderedProminent)
+                     .disabled(!model.canConnect || !model.selectionConnectable)
+             }
+             if model.selected?.secure == true {
+-                Toggle("Salvar senha no Keychain após conectar", isOn: $model.rememberPassword).disabled(!model.editing)
++                Toggle(L10n.text("Salvar senha no Keychain após conectar"), isOn: $model.rememberPassword).disabled(!model.editing)
+             }
+-            if model.autoJoinPaused { Button("Retomar conexão automática") { model.resumeAutoJoin() } }
+-            if !model.extended && model.available { Text("Scan novo, recuperação e renovação WPA2 requerem Ath10kMac 0.0.73.").font(.caption).foregroundStyle(.orange) }
++            if model.autoJoinPaused { Button(L10n.text("Retomar conexão automática")) { model.resumeAutoJoin() } }
++            if !model.extended && model.available { Text(L10n.text("Scan novo, recuperação e renovação WPA2 requerem Ath10kMac 0.0.73.")).font(.caption).foregroundStyle(.orange) }
+         }
+     }
+     private var savedNetworks: some View {
+         VStack(alignment: .leading, spacing: 12) {
+-            Text("Redes salvas após uma conexão bem-sucedida. A senha fica somente no Keychain.")
++            Text(L10n.text("Redes salvas após uma conexão bem-sucedida. A senha fica somente no Keychain."))
+                 .font(.caption).foregroundStyle(.secondary)
+             List {
+                 ForEach(model.profiles.sorted { $0.priority > $1.priority }) { profile in
+                     SavedNetworkRow(profile: profile, model: model)
+                 }
+             }.overlay {
+-                if model.profiles.isEmpty { Text("Conecte a uma rede para adicioná-la aqui.").foregroundStyle(.secondary).allowsHitTesting(false) }
++                if model.profiles.isEmpty { Text(L10n.text("Conecte a uma rede para adicioná-la aqui.")).foregroundStyle(.secondary).allowsHitTesting(false) }
+             }.frame(minHeight: 280)
+-            Text("A prioridade mais alta é tentada primeiro. Entre APs da mesma rede, preferimos o sinal mais forte. Redes abertas só entram na conexão automática quando já foram salvas por você.")
++            Text(L10n.text("A prioridade mais alta é tentada primeiro. Entre APs da mesma rede, preferimos o sinal mais forte. Redes abertas só entram na conexão automática quando já foram salvas por você."))
+                 .font(.caption).foregroundStyle(.secondary)
+         }
+     }
+     private var preferences: some View {
+         Form {
+-            Toggle("Conectar automaticamente às redes conhecidas", isOn: $model.autoJoin)
+-            Toggle("Recuperar o driver após interrupção ou suspensão", isOn: $model.autoRecover)
+-            Toggle("Pesquisar redes a cada dois minutos", isOn: $model.periodicScan)
+-            Toggle("Trocar de AP quando o sinal estiver fraco", isOn: $model.roaming)
+-            Text("Roaming usa uma nova associação e pode interromper brevemente o tráfego. APs da mesma rede precisam ter ganho de pelo menos 12 dB por 12 segundos.")
++            Toggle(L10n.text("Conectar automaticamente às redes conhecidas"), isOn: $model.autoJoin)
++            Toggle(L10n.text("Recuperar o driver após interrupção ou suspensão"), isOn: $model.autoRecover)
++            Toggle(L10n.text("Pesquisar redes a cada dois minutos"), isOn: $model.periodicScan)
++            Toggle(L10n.text("Trocar de AP quando o sinal estiver fraco"), isOn: $model.roaming)
++            Text(L10n.text("Roaming usa uma nova associação e pode interromper brevemente o tráfego. APs da mesma rede precisam ter ganho de pelo menos 12 dB por 12 segundos."))
+                 .font(.caption).foregroundStyle(.secondary)
+-            Toggle("Economia de energia Wi-Fi (STA)", isOn: $model.powerSaving).disabled(!model.radioOptionsAvailable)
+-            Toggle("Verificar Internet pela interface Ath10k", isOn: $model.verifyInternet)
+-            Text("A verificação consulta captive.apple.com pela interface Wi-Fi, até uma vez por minuto. Um resultado inconclusivo não significa que a Internet parou.")
++            Toggle(L10n.text("Economia de energia Wi-Fi (STA)"), isOn: $model.powerSaving).disabled(!model.radioOptionsAvailable)
++            Toggle(L10n.text("Verificar Internet pela interface Ath10k"), isOn: $model.verifyInternet)
++            Text(L10n.text("A verificação consulta captive.apple.com pela interface Wi-Fi, até uma vez por minuto. Um resultado inconclusivo não significa que a Internet parou."))
+                 .font(.caption).foregroundStyle(.secondary)
+-            Toggle("Abrir ao iniciar a sessão", isOn: Binding(get: { model.startAtLogin }, set: { model.setLogin($0) }))
+-            Text("Instale o app em /Applications antes de ativar o início automático. A autorização é gerenciada pelos Ajustes do Sistema.")
++            Toggle(L10n.text("Abrir ao iniciar a sessão"), isOn: Binding(get: { model.startAtLogin }, set: { model.setLogin($0) }))
++            Text(L10n.text("Instale o app em /Applications antes de ativar o início automático. A autorização é gerenciada pelos Ajustes do Sistema."))
+                 .font(.caption).foregroundStyle(.secondary)
+-            Text("Conexão manual interrompida por você pausa a conexão automática até clicar em Retomar. Senha incorreta gera espera progressiva entre tentativas.")
++            Text(L10n.text("Conexão manual interrompida por você pausa a conexão automática até clicar em Retomar. Senha incorreta gera espera progressiva entre tentativas."))
+                 .font(.caption).foregroundStyle(.secondary)
+             Spacer()
+         }.frame(minHeight: 280)
+@@ -168,20 +168,20 @@
+             HStack {
+                 Label(profile.name, systemImage: profile.secure ? "lock.fill" : "lock.open")
+                 Spacer()
+-                Button("Esquecer…") { confirmForget = true }
++                Button(L10n.text("Esquecer…")) { confirmForget = true }
+             }
+             HStack {
+-                Toggle("Conexão automática", isOn: Binding(get: { profile.autoJoin }, set: {
++                Toggle(L10n.text("Conexão automática"), isOn: Binding(get: { profile.autoJoin }, set: {
+                     var changed = profile; changed.autoJoin = $0; model.updateProfile(changed)
+                 }))
+                 Spacer()
+-                Stepper("Prioridade: \(profile.priority)", value: Binding(get: { profile.priority }, set: {
++                Stepper(L10n.format("Prioridade: %ld", profile.priority), value: Binding(get: { profile.priority }, set: {
+                     var changed = profile; changed.priority = $0; model.updateProfile(changed)
+-                }), in: -20...20).frame(width: 190)
++                }), in: 0...100).frame(width: 190)
+             }
+         }.padding(.vertical, 5)
+-        .confirmationDialog("Esquecer \(profile.name)?", isPresented: $confirmForget) {
+-            Button("Esquecer rede e senha", role: .destructive) { model.forget(profile) }
+-        } message: { Text("Remove o perfil e a senha salva. A conexão atual continua até você desconectar.") }
++        .confirmationDialog(L10n.format("Esquecer %@?", profile.name), isPresented: $confirmForget) {
++            Button(L10n.text("Esquecer rede e senha"), role: .destructive) { model.forget(profile) }
++        } message: { Text(L10n.text("Remove o perfil e a senha salva. A conexão atual continua até você desconectar.")) }
+     }
+ }
+--- a/Ath10k Connectivity/Driver/AthDriver.mm
++++ b/Ath10k Connectivity/Driver/AthDriver.mm
+@@ -8,6 +8,7 @@
+ #include "ScanFreshness.hpp"
+ #include "Ath10kSupplicant.hpp"
+ #import "AthDriver.h"
++#import "AthLocalization.h"
+ struct MacCrypto {
+  static bool hmac(const uint8_t *k,size_t kl,const uint8_t *p,size_t n,uint8_t *out){CCHmac(kCCHmacAlgSHA1,k,kl,p,n,out);return true;}
+  static bool decrypt(const uint8_t *key,const uint8_t *in,uint8_t *out){size_t done=0;return CCCrypt(kCCDecrypt,kCCAlgorithmAES,kCCOptionECBMode,key,16,nullptr,in,16,out,16,&done)==kCCSuccess && done==16;}
+@@ -32,7 +33,7 @@
+ @end
+ @implementation AthDriver
+ -(instancetype)init {
+- if((self=[super init])){self.status=@"Procurando a kext…";self.password=@"";self.hiddenSSID=@"";self.diagnostics=@"Sem comunicação com o driver.";self.networks=@[];self.selectedIndex=-1;self.editingEnabled=YES;self.interfaceName=@"";self.connectedSSID=@"";self.connectedBSSID=@"";self.driverVersion=@"";self.signalDbm=INT32_MIN;_rows=[NSMutableArray array];}return self;
++ if((self=[super init])){self.status=AthL(@"Procurando a kext…");self.password=@"";self.hiddenSSID=@"";self.diagnostics=AthL(@"Sem comunicação com o driver.");self.networks=@[];self.selectedIndex=-1;self.editingEnabled=YES;self.interfaceName=@"";self.connectedSSID=@"";self.connectedBSSID=@"";self.driverVersion=@"";self.signalDbm=INT32_MIN;_rows=[NSMutableArray array];}return self;
+ }
+ -(BOOL)sessionActive{return _session;}
+ -(BOOL)sessionFailed{return _failed;}
+@@ -60,9 +61,9 @@
+ -(void)openDriver {
+  if(_driver||_sleeping)return;
+  _service=IOServiceGetMatchingService(kIOMasterPortDefault,IOServiceMatching("Ath10kPCIDevice"));
+- if(!_service){self.status=@"Aguardando Ath10kMac. As redes aparecerão quando a kext estiver disponível.";_retryAt=CFAbsoluteTimeGetCurrent()+2;return;}
++ if(!_service){self.status=AthL(@"Aguardando Ath10kMac. As redes aparecerão quando a kext estiver disponível.");_retryAt=CFAbsoluteTimeGetCurrent()+2;return;}
+  kern_return_t r=IOServiceOpen(_service,mach_task_self(),AthControl::clientType,&_driver);
+- if(r){IOObjectRelease(_service);_service=0;_driver=0;self.status=[NSString stringWithFormat:@"Não foi possível abrir a kext (0x%x). Confira a versão e se outro app mantém a sessão.",r];_retryAt=CFAbsoluteTimeGetCurrent()+2;return;}
++ if(r){IOObjectRelease(_service);_service=0;_driver=0;self.status=[NSString stringWithFormat:AthL(@"Não foi possível abrir a kext (0x%x). Confira a versão e se outro app mantém a sessão."),r];_retryAt=CFAbsoluteTimeGetCurrent()+2;return;}
+  self.available=YES;_openedAt=CFAbsoluteTimeGetCurrent();[self findInterface];
+ }
+ -(void)findInterface {
+@@ -83,22 +84,22 @@
+   if([self call:AthControl::BSS request:&q response:&r]||r.length<44||r.data[0]>32)continue;
+   uint16_t rsn=AthSecurity::le16(r.data+42);if(rsn>r.length-44)continue;
+   [_rows addObject:[NSData dataWithBytes:r.data length:r.length]];
+-  NSString *ssid=[[NSString alloc] initWithBytes:r.data+8 length:r.data[0] encoding:NSUTF8StringEncoding];if(!ssid.length)ssid=r.data[0]?@"SSID binário":@"Rede oculta";
++  NSString *ssid=[[NSString alloc] initWithBytes:r.data+8 length:r.data[0] encoding:NSUTF8StringEncoding];if(!ssid.length)ssid=r.data[0]?AthL(@"SSID binário"):AthL(@"Rede oculta");
+   NSInteger signal=INT32_MIN;if(r.length>=48u+rsn){uint32_t snr=read32(r.data+44+rsn);if(snr<=95)signal=(NSInteger)snr-95;}
+   BOOL hidden=r.data[0]==0 || (r.length>=52u+rsn && (read32(r.data+48+rsn)&2));
+-  if(hidden)ssid=@"Rede oculta";
+-  [items addObject:@{@"credentialID":[[NSData dataWithBytes:r.data+8 length:r.data[0]] base64EncodedStringWithOptions:0],@"ssid":ssid,@"bssid":macString(r.data+2),@"channel":@(r.data[40]),@"signal":@(signal),@"security":r.data[1]?(r.data[41]?@"WPA2 AES":@"Segurança não suportada"):@"Aberta",@"secure":@(r.data[1]!=0),@"supported":@((!r.data[1]||r.data[41]) && (!(r.data[40]>=52 && r.data[40]<=144)||self.stationDFSAvailable)),@"hidden":@(hidden),@"index":@(_rows.count-1)}];
++  if(hidden)ssid=AthL(@"Rede oculta");
++  [items addObject:@{@"credentialID":[[NSData dataWithBytes:r.data+8 length:r.data[0]] base64EncodedStringWithOptions:0],@"ssid":ssid,@"bssid":macString(r.data+2),@"channel":@(r.data[40]),@"signal":@(signal),@"security":r.data[1]?(r.data[41]?@"WPA2 AES":AthL(@"Segurança não suportada")):AthL(@"Aberta"),@"secure":@(r.data[1]!=0),@"supported":@((!r.data[1]||r.data[41]) && (!(r.data[40]>=52 && r.data[40]<=144)||self.stationDFSAvailable)),@"hidden":@(hidden),@"index":@(_rows.count-1)}];
+  }
+  self.networks=items;self.selectedIndex=-1;for(NSUInteger i=0;i<items.count;++i)if([items[i][@"bssid"] isEqual:selectedBSSID])self.selectedIndex=i;
+  if(self.selectedIndex<0 && items.count)self.selectedIndex=0;_loaded=YES;
+ }
+ -(BOOL)refresh {
+  if(!_driver)return NO;
+- if(!self.extensionsAvailable){AthControl::Response st{};if(![self call:AthControl::Status request:nullptr response:&st] && (st.flags&2))[self loadRows:st];self.status=@"Esta kext oferece somente o cache inicial. Scan novo requer Ath10kMac 0.0.73.";return NO;}
++ if(!self.extensionsAvailable){AthControl::Response st{};if(![self call:AthControl::Status request:nullptr response:&st] && (st.flags&2))[self loadRows:st];self.status=AthL(@"Esta kext oferece somente o cache inicial. Scan novo requer Ath10kMac 0.0.73.");return NO;}
+  if(self.scanning){AthControl::Request q{};q.index=1;[self call:AthControl::Scan request:&q response:nullptr];return NO;}
+  kern_return_t r=[self call:AthControl::Scan request:nullptr response:nullptr];
+- if(!r){_scanFreshness.accepted();self.scanSucceeded=NO;self.canConnect=NO;self.scanning=YES;self.status=@"Pesquisando redes nos canais habilitados pelo driver…";}
+- else self.status=[NSString stringWithFormat:@"Scan indisponível no momento (0x%x). Aguarde a associação ou a negociação de chaves.",r];
++ if(!r){_scanFreshness.accepted();self.scanSucceeded=NO;self.canConnect=NO;self.scanning=YES;self.status=AthL(@"Pesquisando redes nos canais habilitados pelo driver…");}
++ else self.status=[NSString stringWithFormat:AthL(@"Scan indisponível no momento (0x%x). Aguarde a associação ou a negociação de chaves."),r];
+  return r==KERN_SUCCESS;
+ }
+ -(void)connect {
+@@ -108,22 +109,22 @@
+  NSString *selectedSSID=self.networks[(NSUInteger)self.selectedIndex][@"ssid"];
+  if(hidden){
+   NSData *name=[self.hiddenSSID dataUsingEncoding:NSUTF8StringEncoding];
+-  if(!self.hiddenSSIDAvailable || !name.length || name.length>32){self.status=@"Informe o SSID oculto (1 a 32 bytes UTF-8). Requer kext 0.0.82.";return;}
++  if(!self.hiddenSSIDAvailable || !name.length || name.length>32){self.status=AthL(@"Informe o SSID oculto (1 a 32 bytes UTF-8). Requer kext 0.0.82.");return;}
+   b[0]=(uint8_t)name.length;memset(b+8,0,32);memcpy(b+8,name.bytes,name.length);selectedSSID=self.hiddenSSID;
+  }
+- if(b[40]>=52 && b[40]<=144 && !self.stationDFSAvailable){self.status=@"Conexão DFS ainda não habilitada. Use canais 1–13, 36–48 ou 149–165.";return;}
+- if(!b[0] || (b[1]&&!b[41])){self.status=@"Esta rede exige uma segurança ainda não suportada ou não informa o SSID.";return;}
++ if(b[40]>=52 && b[40]<=144 && !self.stationDFSAvailable){self.status=AthL(@"Conexão DFS ainda não habilitada. Use canais 1–13, 36–48 ou 149–165.");return;}
++ if(!b[0] || (b[1]&&!b[41])){self.status=AthL(@"Esta rede exige uma segurança ainda não suportada ou não informa o SSID.");return;}
+  AthControl::Response st{};if([self call:AthControl::Status request:nullptr response:&st])return;
+  _secure=b[1];if(_secure){NSData *password=[self.password dataUsingEncoding:NSUTF8StringEncoding];uint8_t pmk[32]{},nonce[32]{};
+   bool ok=password.length>=8 && password.length<=63 && CCKeyDerivationPBKDF(kCCPBKDF2,(const char *)password.bytes,password.length,b+8,b[0],kCCPRFHmacAlgSHA1,4096,pmk,32)==kCCSuccess && MacCrypto::random(nonce,32) && _supplicant.begin(pmk,nonce,st.local,b+2,b+44,AthSecurity::le16(b+42));
+   AthSecurity::wipe(pmk,32);AthSecurity::wipe(nonce,32);self.password=@"";
+-  if(!ok){_supplicant.reset();self.status=@"Confira a senha WPA2: 8 a 63 bytes. Não foi possível iniciar a negociação.";return;}
++  if(!ok){_supplicant.reset();self.status=AthL(@"Confira a senha WPA2: 8 a 63 bytes. Não foi possível iniciar a negociação.");return;}
+  }
+  AthControl::Request q{};q.index=hidden?1:0;q.length=8+b[0];memcpy(q.data,b,q.length);kern_return_t r=[self call:AthControl::Connect request:&q response:nullptr];
+- if(r){_supplicant.reset();self.status=[NSString stringWithFormat:@"Não iniciou a conexão (0x%x). Verifique o diagnóstico e se a interface está habilitada.",r];return;}
++ if(r){_supplicant.reset();self.status=[NSString stringWithFormat:AthL(@"Não iniciou a conexão (0x%x). Verifique o diagnóstico e se a interface está habilitada."),r];return;}
+  _session=YES;_failed=NO;_failureMessage=nil;_connectedAt=CFAbsoluteTimeGetCurrent();_authorized=NO;_m4Sent=NO;
+  self.connectedSSID=selectedSSID;self.connectedBSSID=macString(b+2);
+- self.canConnect=NO;self.editingEnabled=NO;self.status=@"Associando à rede…";
++ self.canConnect=NO;self.editingEnabled=NO;self.status=AthL(@"Associando à rede…");
+ }
+ -(void)fail:(NSString *)message {
+  _failed=YES;_failureMessage=[message copy];self.status=message;
+@@ -133,15 +134,15 @@
+ -(void)cancel {
+  if(!_session||_disconnecting)return;
+  kern_return_t r=[self call:self.extensionsAvailable?AthControl::Cancel:AthControl::Disconnect request:nullptr response:nullptr];
+- if(r){self.status=[NSString stringWithFormat:@"Não foi possível cancelar (0x%x).",r];return;}
+- _disconnecting=YES;_supplicant.reset();AthSecurity::wipe(_pending,sizeof(_pending));AthSecurity::wipe(_pendingKeys,sizeof(_pendingKeys));_pendingLength=0;_keyOperation=0;self.status=@"Cancelando e liberando a sessão no firmware…";
++ if(r){self.status=[NSString stringWithFormat:AthL(@"Não foi possível cancelar (0x%x)."),r];return;}
++ _disconnecting=YES;_supplicant.reset();AthSecurity::wipe(_pending,sizeof(_pending));AthSecurity::wipe(_pendingKeys,sizeof(_pendingKeys));_pendingLength=0;_keyOperation=0;self.status=AthL(@"Cancelando e liberando a sessão no firmware…");
+ }
+ -(void)disconnect {
+  if(_disconnecting || !_session)return;
+  if(!self.canDisconnect){[self cancel];return;}
+  kern_return_t r=[self call:AthControl::Disconnect request:nullptr response:nullptr];
+- if(r){self.status=[NSString stringWithFormat:@"Não foi possível desconectar (0x%x).",r];return;}
+- _disconnecting=YES;_supplicant.reset();AthSecurity::wipe(_pending,sizeof(_pending));AthSecurity::wipe(_pendingKeys,sizeof(_pendingKeys));_pendingLength=0;_keyOperation=0;self.status=@"Desconectando…";
++ if(r){self.status=[NSString stringWithFormat:AthL(@"Não foi possível desconectar (0x%x)."),r];return;}
++ _disconnecting=YES;_supplicant.reset();AthSecurity::wipe(_pending,sizeof(_pending));AthSecurity::wipe(_pendingKeys,sizeof(_pendingKeys));_pendingLength=0;_keyOperation=0;self.status=AthL(@"Desconectando…");
+ }
+ -(BOOL)disconnectForRoaming {
+  if(!self.canDisconnect || self.scanning || _held || _pendingLength || _keyOperation || _supplicant.pairwisePending())return NO;
+@@ -149,14 +150,14 @@
+ }
+ -(void)recover {
+  if(!_driver){_retryAt=0;[self openDriver];return;}
+- if(!self.extensionsAvailable){self.status=@"Recuperação pelo app requer Ath10kMac 0.0.73.";return;}
++ if(!self.extensionsAvailable){self.status=AthL(@"Recuperação pelo app requer Ath10kMac 0.0.73.");return;}
+  CFTimeInterval now=CFAbsoluteTimeGetCurrent();if(now-_lastRecovery<20)return;
+  if(now-_recoveryWindow>300){_recoveryWindow=now;_recoveryAttempts=0;}
+- if(_recoveryAttempts>=3){self.status=@"Recuperação pausada após três tentativas. Consulte o diagnóstico e reinicie o computador se necessário.";return;}
++ if(_recoveryAttempts>=3){self.status=AthL(@"Recuperação pausada após três tentativas. Consulte o diagnóstico e reinicie o computador se necessário.");return;}
+  _lastRecovery=now;
+  kern_return_t r=[self call:AthControl::Restart request:nullptr response:nullptr];
+- if(!r){_lastRecovery=now;++_recoveryAttempts;[self closeDriver];self.status=@"Recuperando o driver; aguardando a nova interface…";}
+- else self.status=[NSString stringWithFormat:@"Recuperação recusada (0x%x): suspensão, outra sessão ou DMA não liberado. Consulte o diagnóstico.",r];
++ if(!r){_lastRecovery=now;++_recoveryAttempts;[self closeDriver];self.status=AthL(@"Recuperando o driver; aguardando a nova interface…");}
++ else self.status=[NSString stringWithFormat:AthL(@"Recuperação recusada (0x%x): suspensão, outra sessão ou DMA não liberado. Consulte o diagnóstico."),r];
+ }
+ -(void)suspend {_sleeping=YES;}
+ -(void)resume {_sleeping=NO;_retryAt=0;}
+@@ -167,27 +168,27 @@
+  NSDictionary *values=(__bridge_transfer NSDictionary *)properties;
+  NSNumber *(^number)(NSString *)=^NSNumber *(NSString *key){id value=values[key];return [value isKindOfClass:NSNumber.class]?value:nil;};
+  if(!number(@"Ath10kQoSEnabled")){_radioDiagnostics=@"";return;}
+- NSMutableString *text=[NSMutableString stringWithFormat:@"\nQoS %@ · EDCA contador %@ · atualizações %@\nTX BE/BK/VI/VO %@/%@/%@/%@ · admissão descartada %@",
+-  number(@"Ath10kQoSEnabled").boolValue?@"ativo":@"legado",number(@"Ath10kWMMParameterCount"),number(@"Ath10kAPMaintenanceCompleted"),
++ NSMutableString *text=[NSMutableString stringWithFormat:AthL(@"\nQoS %@ · EDCA contador %@ · atualizações %@\nTX BE/BK/VI/VO %@/%@/%@/%@ · admissão descartada %@"),
++  number(@"Ath10kQoSEnabled").boolValue?AthL(@"ativo"):AthL(@"legado"),number(@"Ath10kWMMParameterCount"),number(@"Ath10kAPMaintenanceCompleted"),
+   number(@"Ath10kTXACBE"),number(@"Ath10kTXACBK"),number(@"Ath10kTXACVI"),number(@"Ath10kTXACVO"),number(@"Ath10kTXAdmissionDropped")];
+  NSNumber *rateAge=number(@"Ath10kLinkRateAgeMs"),*noiseAge=number(@"Ath10kLinkNoiseAgeMs");
+  if(self.linkUp && number(@"Ath10kLinkRateValid").boolValue && rateAge && rateAge.unsignedLongLongValue<=30000)
+-  [text appendFormat:@"\nTaxa amostrada TX %.1f / RX %.1f Mb/s · idade %.1f s",number(@"Ath10kLinkTXRateKbps").doubleValue/1000,number(@"Ath10kLinkRXRateKbps").doubleValue/1000,rateAge.doubleValue/1000];
+- else [text appendString:@"\nTaxa do firmware indisponível"];
++  [text appendFormat:AthL(@"\nTaxa amostrada TX %.1f / RX %.1f Mb/s · idade %.1f s"),number(@"Ath10kLinkTXRateKbps").doubleValue/1000,number(@"Ath10kLinkRXRateKbps").doubleValue/1000,rateAge.doubleValue/1000];
++ else [text appendString:AthL(@"\nTaxa do firmware indisponível")];
+  if(self.linkUp && number(@"Ath10kLinkNoiseValid").boolValue && noiseAge && noiseAge.unsignedLongLongValue<=30000)
+-  [text appendFormat:@" · ruído %d dBm (%.1f s)",static_cast<int32_t>(number(@"Ath10kLinkNoiseDbm").unsignedIntValue),noiseAge.doubleValue/1000];
+- else [text appendString:@" · ruído indisponível"];
+- [text appendFormat:@"\nPCIe idle %@ · acordar/repousar %@/%@ · falhas %@\nFirmware: estatísticas %@ · formato não interpretado %@ · eventos desconhecidos %@ · RF bloqueado %@",
+-  number(@"Ath10kPCIeIdleEnabled").boolValue?@"habilitado":@"desativado",number(@"Ath10kPCIeTargetWakes"),number(@"Ath10kPCIeTargetSleeps"),number(@"Ath10kPCIeWakeFailures"),
+-  number(@"Ath10kFirmwareStatsDecoded"),number(@"Ath10kFirmwareStatsUnsupported"),number(@"Ath10kWMIUnknownEvents"),number(@"Ath10kWMIRFKill").boolValue?@"sim":@"não"];
++  [text appendFormat:AthL(@" · ruído %d dBm (%.1f s)"),static_cast<int32_t>(number(@"Ath10kLinkNoiseDbm").unsignedIntValue),noiseAge.doubleValue/1000];
++ else [text appendString:AthL(@" · ruído indisponível")];
++ [text appendFormat:AthL(@"\nPCIe idle %@ · acordar/repousar %@/%@ · falhas %@\nFirmware: estatísticas %@ · formato não interpretado %@ · eventos desconhecidos %@ · RF bloqueado %@"),
++  number(@"Ath10kPCIeIdleEnabled").boolValue?AthL(@"habilitado"):AthL(@"desativado"),number(@"Ath10kPCIeTargetWakes"),number(@"Ath10kPCIeTargetSleeps"),number(@"Ath10kPCIeWakeFailures"),
++  number(@"Ath10kFirmwareStatsDecoded"),number(@"Ath10kFirmwareStatsUnsupported"),number(@"Ath10kWMIUnknownEvents"),number(@"Ath10kWMIRFKill").boolValue?AthL(@"sim"):AthL(@"não")];
+  if(number(@"Ath10kWMITemperatureEvents").unsignedIntValue)
+-  [text appendFormat:@" · temperatura %d °C",static_cast<int32_t>(number(@"Ath10kWMITemperatureCelsius").unsignedIntValue)];
++  [text appendFormat:AthL(@" · temperatura %d °C"),static_cast<int32_t>(number(@"Ath10kWMITemperatureCelsius").unsignedIntValue)];
+  _radioDiagnostics=text;
+ }
+ -(void)tick:(NSTimer *)timer {
+  (void)timer;if(_sleeping)return;CFTimeInterval now=CFAbsoluteTimeGetCurrent();
+  if(!_driver){if(now>=_retryAt)[self openDriver];return;}
+- AthControl::Response st{};if([self call:AthControl::Status request:nullptr response:&st]){[self closeDriver];self.status=@"Comunicação interrompida. Aguardando o driver…";return;}
++ AthControl::Response st{};if([self call:AthControl::Status request:nullptr response:&st]){[self closeDriver];self.status=AthL(@"Comunicação interrompida. Aguardando o driver…");return;}
+  self.extensionsAvailable=(st.flags&512)!=0;self.linkUp=(st.flags&4)!=0;self.scanning=(st.flags&256)!=0;
+  uint32_t infoBits=0;BOOL scanTerminalFailure=NO;AthControl::Response info{};
+  if(self.extensionsAvailable && ![self call:AthControl::Info request:nullptr response:&info] && info.length>=84){
+@@ -198,26 +199,26 @@
+   if(_scanFreshness.observe(gen,(scanFlags&1)!=0,(scanFlags&2)!=0,(scanFlags&4)!=0)){[self loadRows:st];_generation=gen;++self.scanCompletionSerial;}
+   self.scanSucceeded=_scanFreshness.valid;scanTerminalFailure=(scanFlags&1) && (scanFlags&6);
+   self.channel=read32(info.data+8);self.signalDbm=(int32_t)read32(info.data+12);self.channelWidth=read32(info.data+16);self.spatialStreams=read32(info.data+20);infoBits=read32(info.data+28);
+-  if(self.linkUp && !self.connectedSSID.length && info.data[32]<=32){self.connectedSSID=[[NSString alloc] initWithBytes:info.data+33 length:info.data[32] encoding:NSUTF8StringEncoding]?:@"Rede associada";self.connectedBSSID=macString(st.bssid);}
++  if(self.linkUp && !self.connectedSSID.length && info.data[32]<=32){self.connectedSSID=[[NSString alloc] initWithBytes:info.data+33 length:info.data[32] encoding:NSUTF8StringEncoding]?:AthL(@"Rede associada");self.connectedBSSID=macString(st.bssid);}
+   char version[17]{};memcpy(version,info.data+68,16);self.driverVersion=[NSString stringWithUTF8String:version]?:@"";
+  }else if(!_loaded && (st.flags&2)){[self loadRows:st];self.scanSucceeded=YES;++self.scanCompletionSerial;}
+  if(!self.interfaceName.length && now-_openedAt>1)[self findInterface];
+- self.diagnostics=[NSString stringWithFormat:@"App 0.5.3 · ABI %u · Kext %@\nRuntime %@ · Scan %@ (geração %u)\nInterface %@ · Link %@ · Associação %u · Segurança %u\nCanal %ld · largura %ld MHz · NSS %ld · RSSI estimado %ld dBm\nRedes %u · Estado %s",st.version,self.driverVersion,(st.flags&1)?@"ativo":@"parado",self.scanning?@"em curso":(scanTerminalFailure?@"falhou/cancelado":((st.flags&2)?@"concluído":@"inicial")),_generation,self.interfaceName,self.linkUp?@"ativo":@"inativo",st.stage,st.phase,(long)self.channel,(long)self.channelWidth,(long)self.spatialStreams,(long)self.signalDbm,st.count,st.error];
+- if(info.length>=108)self.diagnostics=[self.diagnostics stringByAppendingFormat:@"\nEconomia STA %@ · TX %.1f dBm · limite AP %u dB · perdas do AP %u",(read32(info.data+84)&2)?@"ativa":@"desativada",read32(info.data+92)/2.0,read32(info.data+96),read32(info.data+88)];
++ self.diagnostics=[NSString stringWithFormat:AthL(@"App %@ · ABI %u · Kext %@\nRuntime %@ · Scan %@ (geração %u)\nInterface %@ · Link %@ · Associação %u · Segurança %u\nCanal %ld · largura %ld MHz · NSS %ld · RSSI estimado %ld dBm\nRedes %u · Estado %s"),[[NSBundle mainBundle] objectForInfoDictionaryKey:@"CFBundleShortVersionString"] ?: @"—",st.version,self.driverVersion,(st.flags&1)?AthL(@"ativo"):AthL(@"parado"),self.scanning?AthL(@"em curso"):(scanTerminalFailure?AthL(@"falhou/cancelado"):((st.flags&2)?AthL(@"concluído"):AthL(@"inicial"))),_generation,self.interfaceName,self.linkUp?AthL(@"ativo"):AthL(@"inativo"),st.stage,st.phase,(long)self.channel,(long)self.channelWidth,(long)self.spatialStreams,(long)self.signalDbm,st.count,st.error];
++ if(info.length>=108)self.diagnostics=[self.diagnostics stringByAppendingFormat:AthL(@"\nEconomia STA %@ · TX %.1f dBm · limite AP %u dB · perdas do AP %u"),(read32(info.data+84)&2)?AthL(@"ativa"):AthL(@"desativada"),read32(info.data+92)/2.0,read32(info.data+96),read32(info.data+88)];
+  [self loadRadioDiagnostics:now];if(_radioDiagnostics.length)self.diagnostics=[self.diagnostics stringByAppendingString:_radioDiagnostics];
+  self.canConnect=self.scanSucceeded&&(st.flags&1)&&(st.flags&2)&&st.stage==0&&!_session&&!self.scanning;
+  self.canDisconnect=_session && self.linkUp && (!_secure || st.phase==5) && !_disconnecting;self.canCancel=_session&&!_disconnecting;self.editingEnabled=!_session;
+  if(!(st.flags&1)){
+-  if(_session){[self clearSession];_failed=YES;}self.status=[NSString stringWithFormat:@"Kext interrompida: %s.",st.error];
++  if(_session){[self clearSession];_failed=YES;}self.status=[NSString stringWithFormat:AthL(@"Kext interrompida: %s."),st.error];
+   if(self.autoRecover && self.extensionsAvailable && !(infoBits&3))[self recover];return;
+  }
+  if(_disconnecting || (_session && st.stage==0)){
+   if((st.flags&64)||st.stage!=0)return;
+-  [self clearSession];self.linkUp=NO;self.connectedSSID=@"";self.connectedBSSID=@"";self.status=_failureMessage?:@"Desconectado. A interface está pronta para outra rede.";return;
+- }
+- if(!_session && scanTerminalFailure){self.status=@"Varredura falhou ou foi cancelada. Atualize para obter uma nova lista de redes.";return;}
+- if(!_session){if(!_failed)self.status=self.scanning?@"Pesquisando redes…":((st.flags&2)?@"Selecione uma rede para conectar.":@"Aguardando a varredura inicial…");return;}
+- if(!_authorized && now-_connectedAt>25){[self fail:@"A conexão não terminou em 25 segundos. Confira a senha e o sinal; a sessão será liberada."];return;}
++  [self clearSession];self.linkUp=NO;self.connectedSSID=@"";self.connectedBSSID=@"";self.status=_failureMessage?:AthL(@"Desconectado. A interface está pronta para outra rede.");return;
++ }
++ if(!_session && scanTerminalFailure){self.status=AthL(@"Varredura falhou ou foi cancelada. Atualize para obter uma nova lista de redes.");return;}
++ if(!_session){if(!_failed)self.status=self.scanning?AthL(@"Pesquisando redes…"):((st.flags&2)?AthL(@"Selecione uma rede para conectar."):AthL(@"Aguardando a varredura inicial…"));return;}
++ if(!_authorized && now-_connectedAt>25){[self fail:AthL(@"A conexão não terminou em 25 segundos. Confira a senha e o sinal; a sessão será liberada.")];return;}
+  if(_secure){
+   if(_candidateAt && now-_candidateAt>5 && _supplicant.pairwisePending()){
+    _supplicant.cancelPairwiseAttempt();_candidateAt=0;_pendingLength=0;AthSecurity::wipe(_pending,sizeof(_pending));
+@@ -226,26 +227,26 @@
+    if(![self call:AthControl::ReceiveEAPOL request:nullptr response:&rx]){
+     auto result=_supplicant.receive(rx.data,rx.length);
+     if(result!=AthSecurity::Supplicant<MacCrypto>::Ignore && !_jobAt)_jobAt=now;
+-    if(result==AthSecurity::Supplicant<MacCrypto>::Fatal){[self fail:[NSString stringWithUTF8String:_supplicant.error]];return;}
++    if(result==AthSecurity::Supplicant<MacCrypto>::Fatal){[self fail:[NSString stringWithFormat:AthL(@"Falha WPA2: %s."),_supplicant.error]];return;}
+     if(_supplicant.pairwisePending()&&!_candidateAt)_candidateAt=now;
+     if(result==AthSecurity::Supplicant<MacCrypto>::Keys || result==AthSecurity::Supplicant<MacCrypto>::GroupKeys || result==AthSecurity::Supplicant<MacCrypto>::PairKeys){
+      _keyOperation=result==AthSecurity::Supplicant<MacCrypto>::Keys?AthControl::InstallKeys:(result==AthSecurity::Supplicant<MacCrypto>::GroupKeys?AthControl::RekeyGroup:AthControl::RekeyPair);
+-     if(_keyOperation!=AthControl::InstallKeys&&!self.extensionsAvailable){[self fail:@"A renovação WPA2 exige Ath10kMac 0.0.73." ];return;}
++     if(_keyOperation!=AthControl::InstallKeys&&!self.extensionsAvailable){[self fail:AthL(@"A renovação WPA2 exige Ath10kMac 0.0.73.") ];return;}
+      memcpy(_pendingKeys,_supplicant.keys,39);AthSecurity::wipe(_supplicant.keys,sizeof(_supplicant.keys));_candidateAt=0;
+     }
+     if(result!=AthSecurity::Supplicant<MacCrypto>::Ignore){
+-     if(_supplicant.outputLength>sizeof(_pending)){[self fail:@"Resposta EAPOL excedeu o limite." ];return;}
++     if(_supplicant.outputLength>sizeof(_pending)){[self fail:AthL(@"Resposta EAPOL excedeu o limite.") ];return;}
+      memcpy(_pending,_supplicant.output,_supplicant.outputLength);_pendingLength=_supplicant.outputLength;
+     }
+    }
+   }
+-  if(_jobAt && now-_jobAt>8 && (_pendingLength||_keyOperation)){[self fail:@"A renovação/resposta WPA2 não foi confirmada em oito segundos." ];return;}
++  if(_jobAt && now-_jobAt>8 && (_pendingLength||_keyOperation)){[self fail:AthL(@"A renovação/resposta WPA2 não foi confirmada em oito segundos.") ];return;}
+   if((_pendingLength||_keyOperation) && self.extensionsAvailable&&!_held){AthControl::Request hold{};hold.index=1;if(![self call:AthControl::SecurityHold request:&hold response:nullptr])_held=YES;}
+   bool keySubmitted=false;
+   if(_keyOperation){AthControl::Request keys{};keys.length=39;memcpy(keys.data,_pendingKeys,39);
+    kern_return_t r=[self call:_keyOperation request:&keys response:nullptr];AthSecurity::wipe(keys.data,sizeof(keys.data));
+    if(!r){keySubmitted=true;_waitPhase=_keyOperation==AthControl::InstallKeys?3:5;_keyOperation=0;AthSecurity::wipe(_pendingKeys,sizeof(_pendingKeys));}
+-   else if(r!=kIOReturnBusy&&r!=kIOReturnNotReady){[self fail:@"A kext rejeitou a chave nova. A sessão será encerrada sem reinstalar a chave." ];return;}
++   else if(r!=kIOReturnBusy&&r!=kIOReturnNotReady){[self fail:AthL(@"A kext rejeitou a chave nova. A sessão será encerrada sem reinstalar a chave.") ];return;}
+   }
+   // st was read before submitting the key. A rekey starts from phase 5, so
+   // require a fresh status poll before treating phase 5 as confirmation.
+@@ -253,14 +254,14 @@
+    AthControl::Request tx{};tx.length=(uint32_t)_pendingLength;memcpy(tx.data,_pending,_pendingLength);
+    kern_return_t r=[self call:AthControl::SendEAPOL request:&tx response:nullptr];
+    if(!r){if(_waitPhase==3)_m4Sent=YES;_pendingLength=0;_waitPhase=0;AthSecurity::wipe(_pending,sizeof(_pending));}
+-   else if(r!=kIOReturnBusy&&r!=kIOReturnNotReady){[self fail:@"Falha ao transmitir EAPOL." ];return;}
++   else if(r!=kIOReturnBusy&&r!=kIOReturnNotReady){[self fail:AthL(@"Falha ao transmitir EAPOL.") ];return;}
+   }
+   if(!_pendingLength && !_keyOperation)_jobAt=0;
+   if(_held && !_pendingLength&&!_keyOperation&&!(st.flags&8)){AthControl::Request hold{};[self call:AthControl::SecurityHold request:&hold response:nullptr];_held=NO;}
+   if(_m4Sent&&!_authorized&&!(st.flags&8)&&st.phase==3){if(![self call:AthControl::Authorize request:nullptr response:nullptr])_authorized=YES;}
+  }
+- if(self.linkUp){_authorized=YES;self.status=@"Associado. Verificando o endereço IP da interface…";}
+- else self.status=[NSString stringWithFormat:@"Conectando… associação %u, segurança %u.",st.stage,st.phase];
++ if(self.linkUp){_authorized=YES;self.status=AthL(@"Associado. Verificando o endereço IP da interface…");}
++ else self.status=[NSString stringWithFormat:AthL(@"Conectando… associação %u, segurança %u."),st.stage,st.phase];
+ }
+ -(void)shutdown {[_timer invalidate];_timer=nil;if(_session&&self.extensionsAvailable)[self call:AthControl::Cancel request:nullptr response:nullptr];[self closeDriver];}
+ @end
+--- a/Ath10k Connectivity/Driver/AthLocalization.h
++++ b/Ath10k Connectivity/Driver/AthLocalization.h
+@@ -0,0 +1,26 @@
++#pragma once
++#import <Foundation/Foundation.h>
++#import <dispatch/dispatch.h>
++
++// The GUI passes its effective language to launchd, so the headless engine
++// produces status/diagnostic text in that same language. No protocol IDs or
++// actual network names are passed through this lookup.
++static inline NSString *AthL(NSString *key) {
++    static NSBundle *stringsBundle;
++    static dispatch_once_t once;
++    dispatch_once(&once, ^{
++        NSBundle *root = [NSBundle mainBundle];
++        NSArray<NSString *> *supported = @[@"en", @"pt-BR", @"es"];
++        NSString *language = [NSProcessInfo processInfo].environment[@"ATH10K_APP_LANGUAGE"];
++        if (![supported containsObject:language]) {
++            language = @"en";
++            for (NSString *candidate in root.preferredLocalizations) {
++                if ([supported containsObject:candidate]) { language = candidate; break; }
++            }
++        }
++        NSString *path = [root pathForResource:language ofType:@"lproj"];
++        stringsBundle = path ? [NSBundle bundleWithPath:path] : root;
++        if (!stringsBundle) stringsBundle = root;
++    });
++    return [stringsBundle localizedStringForKey:key value:nil table:@"Localizable"];
++}
+--- a/Ath10k Connectivity/InterfaceStatus.swift
++++ b/Ath10k Connectivity/InterfaceStatus.swift
+@@ -57,6 +57,9 @@
+     case reachable = "Internet verificada pela interface Wi-Fi"
+     case portal = "Possível portal de autenticação"
+     case inconclusive = "Teste de Internet inconclusivo"
++
++    // Keep Codable wire values stable; translate only the displayed label.
++    var localizedDescription: String { L10n.text(rawValue) }
+ }
+ 
+ @MainActor
+--- a/Ath10k Connectivity/Localization.swift
++++ b/Ath10k Connectivity/Localization.swift
+@@ -0,0 +1,29 @@
++import Foundation
++
++// User-facing strings only. SSIDs, credential identifiers, XPC commands and
++// driver error identifiers retain their original bytes and meaning.
++enum L10n {
++    static let supportedLanguages = ["en", "pt-BR", "es"]
++    static let language: String = {
++        if let inherited = ProcessInfo.processInfo.environment["ATH10K_APP_LANGUAGE"],
++           supportedLanguages.contains(inherited) { return inherited }
++        return Bundle.main.preferredLocalizations.first(where: supportedLanguages.contains) ?? "en"
++    }()
++    private static let resourceBundle = bundle(for: language)
++
++    static func bundle(for language: String, in root: Bundle = .main) -> Bundle {
++        let effective = supportedLanguages.contains(language) ? language : "en"
++        guard let path = root.path(forResource: effective, ofType: "lproj"),
++              let bundle = Bundle(path: path) else { return root }
++        return bundle
++    }
++    static func text(_ key: String, in bundle: Bundle? = nil) -> String {
++        (bundle ?? resourceBundle).localizedString(forKey: key, value: nil, table: "Localizable")
++    }
++    static func format(_ key: String, _ arguments: CVarArg...) -> String {
++        formatted(key, arguments: arguments, in: resourceBundle)
++    }
++    static func formatted(_ key: String, arguments: [CVarArg], in bundle: Bundle) -> String {
++        String(format: text(key, in: bundle), locale: Locale.current, arguments: arguments)
++    }
++}
+--- a/Ath10k Connectivity/NetworkModel.swift
++++ b/Ath10k Connectivity/NetworkModel.swift
+@@ -15,11 +15,11 @@
+     let secure: Bool
+     let supported: Bool
+     var hidden: Bool = false
+-    var band: String { channel <= 14 ? "2,4 GHz" : "5 GHz" }
++    var band: String { channel <= 14 ? L10n.text("2,4 GHz") : "5 GHz" }
+     var dfs: Bool { (52...144).contains(channel) }
+     var profileID: String { credentialID + (secure ? "|wpa2" : "|open") }
+     var connectable: Bool { supported && !hidden }
+-    var signalText: String { signal == Int(Int32.min) ? "Sinal indisponível" : "≈ \(signal) dBm" }
++    var signalText: String { signal == Int(Int32.min) ? L10n.text("Sinal indisponível") : "≈ \(signal) dBm" }
+ }
+ 
+ @MainActor
+@@ -36,7 +36,7 @@
+     @Published var hiddenSSIDAvailable = false
+     @Published var powerSaving: Bool { didSet { preferenceChanged() } }
+     @Published var roaming: Bool { didSet { preferenceChanged() } }
+-    @Published var status = "Procurando o driver…"
++    @Published var status = L10n.text("Procurando o driver…")
+     @Published var diagnostics = ""
+     @Published var canConnect = false
+     @Published var canDisconnect = false
+@@ -88,7 +88,7 @@
+     }
+     var connectionSummary: String {
+         guard linkUp else { return status }
+-        return addresses.hasAddress ? internet.rawValue : "Associado a \(connectedSSID). Aguardando DHCP/endereço IP…"
++        return addresses.hasAddress ? internet.localizedDescription : L10n.format("Associado a %@. Aguardando DHCP/endereço IP…", connectedSSID)
+     }
+     var sortedNetworks: [WiFiNetwork] {
+         networks.sorted { rank($0) > rank($1) }
+@@ -109,7 +109,7 @@
+         profiles = saved.items
+         if engine { driver.autoRecover = autoRecover; driver.powerSaving = powerSaving; driver.start() }
+         else {
+-            status = "Conectando ao serviço de Wi-Fi…"
++            status = L10n.text("Conectando ao serviço de Wi-Fi…")
+             agent = ConnectionAgentClient(model: self)
+             agent?.start()
+         }
+@@ -146,7 +146,7 @@
+             return WiFiNetwork(id: bssid, index: index.intValue, credentialID: account, name: name, bssid: bssid,
+                                channel: channel.intValue, signal: (row["signal"] as? NSNumber)?.intValue ?? Int(Int32.min),
+                                security: security, secure: secure.boolValue, supported: supported.boolValue,
+-                               hidden: (row["hidden"] as? NSNumber)?.boolValue ?? (name == "Rede oculta"))
++                               hidden: (row["hidden"] as? NSNumber)?.boolValue ?? account.isEmpty)
+         }
+         if networks != rows { networks = rows; if !rows.contains(where: { $0.id == selection }) { selection = rows.first?.id } }
+         status = driver.status; diagnostics = driver.diagnostics
+@@ -155,7 +155,7 @@
+         extended = driver.extensionsAvailable; connectedSSID = driver.connectedSSID; connectedBSSID = driver.connectedBSSID
+         radioOptionsAvailable = driver.radioOptionsAvailable; hiddenSSIDAvailable = driver.hiddenSSIDAvailable
+         interfaceName = driver.interfaceName; linkUp = driver.linkUp; signal = driver.signalDbm
+-        radio = "Canal \(driver.channel) · \(driver.channelWidth) MHz · \(driver.spatialStreams) fluxo(s)"
++        radio = L10n.format("Canal %ld · %ld MHz · %ld fluxo(s)", driver.channel, driver.channelWidth, driver.spatialStreams)
+         if driver.scanCompletionSerial != scanCompletionSerial {
+             scanCompletionSerial = driver.scanCompletionSerial
+             if driver.scanSucceeded { lastScan = now }
+@@ -170,7 +170,7 @@
+             saved.remember(network); profiles = saved.items; failures[network.profileID] = nil; pendingNetwork = nil
+             if let credential = pendingCredential {
+                 pendingCredential = nil
+-                do { try WiFiKeychain.save(credential.account, password: credential.password); credentialMessage = "Senha salva no Keychain." }
++                do { try WiFiKeychain.save(credential.account, password: credential.password); credentialMessage = L10n.text("Senha salva no Keychain.") }
+                 catch { credentialMessage = error.localizedDescription }
+             }
+         }
+@@ -259,7 +259,7 @@
+             do { secret = try WiFiKeychain.read(network.credentialID) ?? "" }
+             catch { credentialMessage = error.localizedDescription; return }
+         }
+-        if network.secure && secret.isEmpty { credentialMessage = "Digite a senha WPA2 desta rede."; return }
++        if network.secure && secret.isEmpty { credentialMessage = L10n.text("Digite a senha WPA2 desta rede."); return }
+         begin(network, secret: secret, automatic: false)
+     }
+     private func begin(_ network: WiFiNetwork, secret: String, automatic: Bool) {
+@@ -303,20 +303,20 @@
+         do {
+             if profile.secure { try WiFiKeychain.remove(profile.credentialID) }
+             saved.forget(profile.id); profiles = saved.items; failures[profile.id] = nil; password = ""
+-            credentialMessage = "Rede e credencial removidas."
++            credentialMessage = L10n.text("Rede e credencial removidas.")
+         } catch { credentialMessage = error.localizedDescription }
+     }
+     func setLogin(_ enabled: Bool) {
+         do { if enabled { try SMAppService.mainApp.register() } else { try SMAppService.mainApp.unregister() }
+             startAtLogin = SMAppService.mainApp.status == .enabled
+-            if enabled && !startAtLogin { credentialMessage = "Autorize o item de início nos Ajustes do Sistema." }
++            if enabled && !startAtLogin { credentialMessage = L10n.text("Autorize o item de início nos Ajustes do Sistema.") }
+         } catch { credentialMessage = error.localizedDescription }
+     }
+     func openPortal() { if let url = URL(string: "http://captive.apple.com/hotspot-detect.html") { NSWorkspace.shared.open(url) } }
+     func copyDiagnostics() {
+         NSPasteboard.general.clearContents()
+         // SSIDs, BSSIDs, IPs and credentials are deliberately omitted from copied diagnostics.
+-        NSPasteboard.general.setString(diagnostics + "\n" + radio + "\nIP atribuído: \(addresses.hasAddress)\n\(internet.rawValue)", forType: .string)
++        NSPasteboard.general.setString(diagnostics + "\n" + radio + "\n" + L10n.format("IP atribuído: %@", L10n.text(addresses.hasAddress ? "sim" : "não")) + "\n" + internet.localizedDescription, forType: .string)
+     }
+     func shutdown() {
+         updates?.cancel(); updates = nil; probe.cancel()
+@@ -361,7 +361,7 @@
+             let target = network.hidden ? namedHidden(network, name: command.name ?? "") : network
+             guard !target.hidden || (hiddenSSIDAvailable && (1...32).contains(target.name.utf8.count)) else { return }
+             let secret = command.password ?? ""
+-            guard !target.secure || (8...63).contains(secret.utf8.count) else { status = "A senha WPA2 precisa ter 8 a 63 bytes."; return }
++            guard !target.secure || (8...63).contains(secret.utf8.count) else { status = L10n.text("A senha WPA2 precisa ter 8 a 63 bytes."); return }
+             rememberPassword = command.remember ?? true; begin(target, secret: secret, automatic: false)
+         case "profile":
+             if let requested = command.profile, var current = profiles.first(where: { $0.id == requested.id }) {
+--- a/Ath10k Connectivity/WiFiKeychain.swift
++++ b/Ath10k Connectivity/WiFiKeychain.swift
+@@ -40,6 +40,6 @@
+     }
+     private static func failure(_ code: OSStatus) -> NSError {
+         NSError(domain: NSOSStatusErrorDomain, code: Int(code), userInfo:
+-            [NSLocalizedDescriptionKey: "Keychain: \(code). Verifique a autorização de acesso do app."])
++            [NSLocalizedDescriptionKey: L10n.format("Keychain: %ld. Verifique a autorização de acesso do app.", Int(code))])
+     }
+ }
+--- a/Ath10k Connectivity.xcodeproj/project.pbxproj
++++ b/Ath10k Connectivity.xcodeproj/project.pbxproj
+@@ -6,7 +6,14 @@
+ 	objectVersion = 77;
+ 	objects = {
+ 
++/* Begin PBXBuildFile section */
++        A10000000000000000000001 /* Localizable.strings in Resources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000006 /* Localizable.strings */; };
++/* End PBXBuildFile section */
++
+ /* Begin PBXFileReference section */
++        A10000000000000000000002 /* en */ = {isa = PBXFileReference; lastKnownFileType = text.plist.strings; name = en; path = en.lproj/Localizable.strings; sourceTree = "<group>"; };
++        A10000000000000000000003 /* pt-BR */ = {isa = PBXFileReference; lastKnownFileType = text.plist.strings; name = "pt-BR"; path = "pt-BR.lproj/Localizable.strings"; sourceTree = "<group>"; };
++        A10000000000000000000004 /* es */ = {isa = PBXFileReference; lastKnownFileType = text.plist.strings; name = es; path = es.lproj/Localizable.strings; sourceTree = "<group>"; };
+ 		DDFF260D3067928200EE2BA6 /* Ath10k Connectivity.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = "Ath10k Connectivity.app"; sourceTree = BUILT_PRODUCTS_DIR; };
+ /* End PBXFileReference section */
+ 
+@@ -29,11 +36,18 @@
+ /* End PBXFrameworksBuildPhase section */
+ 
+ /* Begin PBXGroup section */
++        A10000000000000000000005 /* Resources */ = {
++            isa = PBXGroup;
++            children = (A10000000000000000000006 /* Localizable.strings */,);
++            path = Resources;
++            sourceTree = "<group>";
++        };
+ 		DDFF26043067928200EE2BA6 = {
+ 			isa = PBXGroup;
+ 			children = (
+ 				DDFF260F3067928200EE2BA6 /* Ath10k Connectivity */,
+ 				DDFF260E3067928200EE2BA6 /* Products */,
++                A10000000000000000000005 /* Resources */,
+ 			);
+ 			sourceTree = "<group>";
+ 		};
+@@ -71,6 +85,15 @@
+ 			productType = "com.apple.product-type.application";
+ 		};
+ /* End PBXNativeTarget section */
++
++/* Begin PBXVariantGroup section */
++        A10000000000000000000006 /* Localizable.strings */ = {
++            isa = PBXVariantGroup;
++            children = (A10000000000000000000002 /* en */, A10000000000000000000003 /* pt-BR */, A10000000000000000000004 /* es */,);
++            name = Localizable.strings;
++            sourceTree = "<group>";
++        };
++/* End PBXVariantGroup section */
+ 
+ /* Begin PBXProject section */
+ 		DDFF26053067928200EE2BA6 /* Project object */ = {
+@@ -91,6 +114,8 @@
+ 			knownRegions = (
+ 				en,
+ 				Base,
++                "pt-BR",
++                es,
+ 			);
+ 			mainGroup = DDFF26043067928200EE2BA6;
+ 			minimizedProjectReferenceProxies = 1;
+@@ -109,6 +134,7 @@
+ 			isa = PBXResourcesBuildPhase;
+ 			buildActionMask = 2147483647;
+ 			files = (
++                A10000000000000000000001 /* Localizable.strings in Resources */,
+ 			);
+ 			runOnlyForDeploymentPostprocessing = 0;
+ 		};
+@@ -251,18 +277,19 @@
+ 				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
+ 				CODE_SIGN_STYLE = Automatic;
+ 				COMBINE_HIDPI_IMAGES = YES;
+-				CURRENT_PROJECT_VERSION = 10;
++				CURRENT_PROJECT_VERSION = 11;
+ 				ENABLE_APP_SANDBOX = NO;
+ 				ENABLE_PREVIEWS = YES;
+ 				ENABLE_USER_SELECTED_FILES = readonly;
+ 				GENERATE_INFOPLIST_FILE = YES;
+ 				INFOPLIST_KEY_LSUIElement = YES;
++                INFOPLIST_KEY_CFBundleDevelopmentRegion = en;
+ 				INFOPLIST_KEY_NSHumanReadableCopyright = "";
+ 				LD_RUNPATH_SEARCH_PATHS = (
+ 					"$(inherited)",
+ 					"@executable_path/../Frameworks",
+ 				);
+-				MARKETING_VERSION = 0.5.4;
++				MARKETING_VERSION = 1.0.0;
+ 				OTHER_LDFLAGS = (
+ 					"$(inherited)",
+ 					"-framework",
+@@ -290,18 +317,19 @@
+ 				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
+ 				CODE_SIGN_STYLE = Automatic;
+ 				COMBINE_HIDPI_IMAGES = YES;
+-				CURRENT_PROJECT_VERSION = 10;
++				CURRENT_PROJECT_VERSION = 11;
+ 				ENABLE_APP_SANDBOX = NO;
+ 				ENABLE_PREVIEWS = YES;
+ 				ENABLE_USER_SELECTED_FILES = readonly;
+ 				GENERATE_INFOPLIST_FILE = YES;
+ 				INFOPLIST_KEY_LSUIElement = YES;
++                INFOPLIST_KEY_CFBundleDevelopmentRegion = en;
+ 				INFOPLIST_KEY_NSHumanReadableCopyright = "";
+ 				LD_RUNPATH_SEARCH_PATHS = (
+ 					"$(inherited)",
+ 					"@executable_path/../Frameworks",
+ 				);
+-				MARKETING_VERSION = 0.5.4;
++				MARKETING_VERSION = 1.0.0;
+ 				OTHER_LDFLAGS = (
+ 					"$(inherited)",
+ 					"-framework",
+--- a/README.en.md
++++ b/README.en.md
+@@ -0,0 +1,39 @@
++# Ath10k Connectivity 1.0.0
++
++[Português brasileiro](README.md)
++
++Menu bar app for open and WPA2-Personal/AES networks using Ath10kMac. **Version 1.0.0, build 11**, includes **English, Brazilian Portuguese and Spanish** throughout the window, menu bar, preferences, alerts, connection messages and diagnostics. It follows the macOS application language, with English as fallback.
++
++Ath10kMac remains **0.0.91**, with identical contents. The user reported good QCA6174 throughput and working connectivity after waking the notebook. These hardware results are separate from validation of the localized app.
++
++## Build and install
++
++Requires macOS 13+, Intel x86_64, Python 3 and full Xcode supporting synchronized groups (`objectVersion = 77`). This archive contains sources, without a newly compiled application.
++
++```sh
++./scripts/validate-macos.sh
++./scripts/build-app.sh
++./scripts/install-app.sh
++```
++
++Quit the previous GUI before installing. The installer replaces the app in `/Applications`, stops the old user agent and opens the new app through Launch Services. It restarts Wi-Fi. Run it from your graphical session without sudo. If copying requires authorization, use the Finder alternative in `RELEASE-0.5.4.md` with the new 1.0.0/build 11 product.
++
++Double-click the app normally. Closing the window retains the connection and menu bar item. Quitting the GUI keeps the service running. To stop/remove it, quit the GUI and run `scripts/uninstall-agent.sh`.
++
++## Languages
++
++Use **System Settings → General → Language & Region → Applications** to override the system language. Quit and reopen the GUI after changing it. The effective GUI language is passed to the user agent; a language change recreates the agent and restarts Wi-Fi.
++
++Tables are in `Resources/{en,pt-BR,es}.lproj/Localizable.strings`. Actual SSIDs, BSSIDs, credential identifiers, XPC commands and driver error identifiers retain their original values. Saved profiles and Keychain items keep existing identifiers.
++
++To contribute another language, copy a complete table, preserve printf argument types/order, register it in Xcode and both localization helpers, and run `python3 tests/test_localizations.py`.
++
++## Validation and behavior
++
++Linux checks passed for 145 keys in three tables, lookup coverage, printf compatibility, Codable/XPC values, C/C++ linkage, WPA2 and ScanFreshness with ASan/UBSan, Swift/shell syntax and project structure.
++
++Native Xcode builds and localized GUI behavior remain to be checked on a Mac. `validate-macos.sh` builds Debug/Release, checks signature/version/localized resources and runs Swift and Objective-C tests using the built tables. See `VALIDATION.md` and `RELEASE-1.0.0.md`.
++
++Connection behavior is retained: credentials in the user’s Keychain, saved-network autojoin, DHCP/IPv6 through macOS, WPA2 key renewal in the user agent and fresh association during roaming. Priorities consistently use 0–100, highest first. Diagnostics read the bundle version; rates may be unavailable if the firmware statistics layout is unsupported.
++
++The driver still provides open/WPA2-Personal STA operation. This localization release does not change QCA9377 BMI initialization or add WPA3, Enterprise, mandatory PMF, AP, monitor or P2P.
+--- a/README.md
++++ b/README.md
+@@ -1,56 +1,53 @@
+-# Ath10k Connectivity 0.5.4
++# Ath10k Connectivity 1.0.0
+ 
+-Corrige a apresentação e a reabertura da GUI pelo Finder e retira o ciclo gráfico do serviço `--agent`. Veja `RELEASE-0.5.4.md`. Preserva a correção de ligação C de `AthAgentPeerTrusted` da 0.5.3.
++[English](README.en.md)
+ 
+-Aplicativo STA entregue com Ath10kMac 0.0.91, cujo código permanece idêntico ao pacote anterior. O motor de conexão executa em um LaunchAgent da sessão do usuário; a interface gráfica usa XPC. Sair da GUI conserva autenticação WPA2, rekeys, autojoin e recuperação no serviço. Desconectar pelo aplicativo continua pausando autojoin.
++Aplicativo para redes abertas e WPA2-Personal/AES com Ath10kMac. A versão **1.0.0, build 11**, oferece **português brasileiro, inglês e espanhol** na janela, barra de menus, preferências, confirmações, mensagens de conexão, Keychain e diagnóstico. O idioma segue a preferência do aplicativo no macOS; inglês é o fallback.
+ 
+-## Compilar e usar
++A kext continua na **0.0.91**, com conteúdo idêntico. O usuário confirmou boa velocidade na QCA6174 e funcionamento após o notebook retornar do repouso. Esses resultados de hardware são separados da validação do novo app localizado.
+ 
+-Requer macOS 13 ou posterior, Intel x86_64, Python 3 para a regressão de ABI e Xcode completo compatível com o projeto de grupos sincronizados (objectVersion 77). Depois de substituir uma versão anterior, use Product → Clean Build Folder no Xcode antes de compilar.
++## Compilar e instalar
++
++Requer macOS 13+, Intel x86_64, Python 3 e Xcode completo compatível com grupos sincronizados (`objectVersion = 77`). Este pacote contém fontes; não inclui um novo `.app` compilado.
+ 
+ ```sh
+ ./scripts/validate-macos.sh
+ ./scripts/build-app.sh
+ ```
+ 
+-Os scripts compilam e assinam localmente o aplicativo com assinatura ad-hoc. O teste de validação confere Debug/Release, concorrência Swift, versão, arquitetura e recursos. Para uso contínuo com Keychain, é recomendável uma identidade de assinatura estável. O aplicativo verifica UID e assinatura/hash do mesmo executável no serviço XPC e no cliente; não use uma compilação sem assinatura.
++A validação compila Debug/Release, verifica versão, assinatura, arquitetura e as três tabelas dentro do produto e executa os testes nativos de localização Swift/Objective-C. O build produz o aplicativo Debug com assinatura ad-hoc.
+ 
+-Depois de compilar, encerre a GUI anterior com **Sair do Ath10k Connectivity** e execute:
++Encerre a GUI antiga com **Sair do Ath10k Connectivity** antes de atualizar:
+ 
+ ```sh
+ ./scripts/install-app.sh
+ ```
+ 
+-O instalador confere o produto, copia-o para `/Applications`, encerra o job do serviço antigo e abre o novo app por Launch Services. Essa atualização reinicia a conexão Wi-Fi. O serviço 0.5.3 precisa sair da memória para que sua antiga instância gráfica não continue recebendo a ativação do Finder. Depois da instalação, use dois cliques no `.app`; não é necessário executar o binário interno.
++O instalador copia para `/Applications`, encerra o serviço antigo e abre o novo app por Launch Services. A atualização reinicia a conexão. Execute na sessão gráfica do usuário, sem sudo. Se a pasta exigir autorização, use o procedimento pelo Finder em [RELEASE-0.5.4.md](RELEASE-0.5.4.md), com o produto 1.0.0/build 11.
+ 
+-Se `/Applications` exigir autorização, use o procedimento alternativo com Finder de `RELEASE-0.5.4.md`. O LaunchAgent registra o caminho absoluto do executável. Abra sem sudo. O serviço recebe `--agent`, usa o próprio usuário e possui IOUserClient/supplicant; não há daemon de root. A kext continua instalada pelo procedimento habitual com autorização de administrador.
++Depois, abra o `.app` com dois cliques. A GUI conserva a barra de menus sem ícone no Dock; fechar a janela mantém a conexão. O serviço `--agent` continua mantendo WPA2 quando a GUI é encerrada. Cliente e serviço preservam a validação de UID e assinatura/hash do mesmo executável.
+ 
+-O primeiro início registra `br.com.jonasw8.ath10k.connectivity.agent` em `~/Library/LaunchAgents`. Ele inicia com a sessão do usuário e continua com a GUI fechada. A preferência Iniciar com a sessão controla a interface gráfica; o motor tem seu registro próprio. Uma atualização do executável substitui a sessão do motor para manter cliente e serviço no mesmo código. Ao mover/atualizar o app, abra novamente para atualizar o registro.
++## Idiomas
+ 
+-Para encerrar e remover o motor:
++Os recursos ficam em `Resources/en.lproj`, `Resources/pt-BR.lproj` e `Resources/es.lproj`. Para alterar apenas o idioma do app, use **Ajustes do Sistema → Geral → Idioma e Região → Aplicativos**. Encerre e reabra a GUI após a mudança.
+ 
+-```sh
+-./scripts/uninstall-agent.sh
+-```
++A GUI envia seu idioma efetivo ao LaunchAgent. Se ele mudar, o serviço é recriado para apresentar os mesmos textos; isso reinicia a conexão. SSIDs reais, BSSIDs, identificadores de credenciais, comandos XPC e códigos técnicos do driver mantêm os valores originais. Senhas e perfis existentes usam as mesmas chaves.
+ 
+-Feche a GUI antes desse comando, pois uma GUI aberta tenta recuperar o serviço. Uma nova abertura registra o motor novamente. Encerrar o motor fecha a sessão de conexão; não é a mesma operação que fechar a interface gráfica.
++Para contribuir com outro idioma, copie uma tabela completa, preserve tipos e ordem dos argumentos printf e registre o idioma no grupo localizado do Xcode e nos dois helpers. Execute `python3 tests/test_localizations.py`.
+ 
+ ## Comportamento
+ 
+-- Barra de menus e janela para redes, senhas, perfis, busca, diagnóstico e preferências. A GUI apresenta a janela no início e a reabre ao dar dois cliques com ela fechada ou minimizada. Apenas o processo `--agent` em segundo plano não mostra ícone de menu.
+-- Motor mantém associação, WPA2-PSK/CCMP, GTK/PTK rekey, scan, reconexão após scan novo, roaming por nova associação, suspensão/despertar e rematching seguro.
+-- Perfis ficam nas preferências; senhas no Keychain do usuário. Autojoin só usa redes salvas e credenciais acessíveis sem diálogo. Desconexão/cancelamento manual pausa autojoin até Retomar.
+-- SSID oculto, país/canais e economia STA seguem as capacidades do driver. Credencial oculta é vinculada ao SSID real e BSSID conhecido. Roaming pode interromper tráfego.
+-- DHCP continua no macOS. Endereços e teste opcional de Internet são vinculados à interface Ath10k; conexão de cabo não comprova Internet Wi-Fi.
+-- Copiar diagnóstico omite SSID/BSSID/IP e senhas. O diagnóstico inclui QoS/AC, atualizações EDCA, energia PCIe, eventos e estatísticas do firmware. Taxa TX/RX é amostra, não velocidade de download. Taxa e ruído têm idades separadas e deixam de aparecer depois de 30 segundos. RSSI estimado por SNR −95 continua identificado como estimativa.
+-- XPC aceita comandos limitados e snapshots com sequência/época. Interrupção da GUI não encerra o supplicant. O cliente verifica o serviço antes de enviar uma senha; o serviço valida o cliente antes de aceitar comandos.
++- Senhas no Keychain do usuário e perfis nas preferências. Autojoin usa apenas redes salvas e credenciais acessíveis sem diálogo.
++- Prioridades **0–100**, maiores primeiro; em empate, sinal mais forte. Desconectar/cancelar manualmente pausa autojoin até Retomar.
++- DHCP/IPv6 continuam no macOS. A verificação opcional de Internet usa a interface Ath10k.
++- WPA2, rekey, scan, reconexão e roaming continuam no serviço. Roaming faz nova associação; repouso reconecta pelo caminho de reinicialização existente.
++- O serviço permanece em `~/Library/LaunchAgents/br.com.jonasw8.ath10k.connectivity.agent.plist`. Para removê-lo, feche a GUI e execute `./scripts/uninstall-agent.sh`.
++- Copiar diagnóstico omite SSID/BSSID/IP e senhas. A versão vem do bundle. Taxas do firmware são amostras, não velocidade de download; podem ficar indisponíveis se o formato não for decodificado.
+ 
+-## Validação e limites
++## Validação
+ 
+-`validation-054-linkage.log`: ligação entre um chamador C e uma definição C++ usando o header de produção. `validation-054-security.log`: supplicant e ScanFreshness com ASan/UBSan. `validation-054-swift-syntax.log`: análise de sintaxe, sem compilação ou checagem de tipos Swift. Scripts conferidos com `sh -n`. A suíte da kext 0.0.91 tem seus próprios registros no pacote; ela não foi executada novamente para esta mudança exclusiva do app.
++Passaram no Linux: 145 chaves em três idiomas, cobertura, formatos printf, valores Codable/XPC, ABI C/C++, WPA2 e ScanFreshness com ASan/UBSan, sintaxe Swift/shell e estrutura Xcode.
+ 
+-**Ainda não executados neste ambiente Linux:** build Swift/ObjC++, launchd/XPC, assinatura em execução, Keychain, UI e rádio real. Leia `VALIDATION.md` antes de considerar a versão validada no Mac. Os ícones e os headers compartilhados foram preservados.
++Build Xcode, GUI/layout, Finder, launchd/XPC e Keychain do app localizado ainda precisam de validação no Mac. Os testes estão em `validate-macos.sh`; leia [VALIDATION.md](VALIDATION.md) e [RELEASE-1.0.0.md](RELEASE-1.0.0.md). Logs 0.5.x são históricos.
+ 
+-Perfil: redes abertas e WPA2-Personal/CCMP. Não há WPA3/SAE, Enterprise/EAP, PMF obrigatório, AP/monitor/P2P ou WoWLAN. Repouso reconecta por reinicialização; não preserva associação. A inicialização física da QCA9377 ainda depende de confirmação com as correções e evidências BMI da Ath10kMac 0.0.91.
+-
+-Para a descrição histórica da 0.5.1 e versões anteriores, consulte `README-HISTORY-0.5.1.md`; aquelas instruções sobre sair do app não descrevem o serviço atual.
++O perfil permanece STA aberto/WPA2-Personal/CCMP. Esta tradução não modifica o bloqueio BMI da QCA9377 nem acrescenta WPA3/Enterprise/PMF, AP, monitor ou P2P.
+--- a/RELEASE-1.0.0.md
++++ b/RELEASE-1.0.0.md
+@@ -0,0 +1,29 @@
++# Ath10k Connectivity 1.0.0
++
++Changes from 0.5.4:
++
++- Version **1.0.0**, build **11**, in Debug and Release.
++- 145 translated keys in **en**, **pt-BR** and **es**, covering the GUI, menus, saved networks, preferences, confirmations, statuses, Keychain messages and diagnostics.
++- Standard `Localizable.strings` resources explicitly registered in Xcode. English is the development/fallback language. Swift and Objective-C use the same effective app language.
++- The user agent receives the GUI language through its environment. Reopening after a language change updates it as a complete connection epoch. XPC commands, snapshot field names, peer verification and Codable values are retained.
++- Priority UI uses **0–100**, matching the existing agent clamp; negative values are no longer offered.
++- Diagnostic app version is read from `CFBundleShortVersionString`; the fixed `App 0.5.3` label is removed.
++- Catalog coverage/printf checks, native Swift/Objective-C smoke tests and built localized-resource checks are included.
++
++Ath10kMac 0.0.91 and firmware contents remain identical. The user tested good speed and wake from sleep on QCA6174. This release makes no new driver/radio claims.
++
++## Validate on macOS
++
++```sh
++./scripts/validate-macos.sh
++./scripts/build-app.sh
++./scripts/install-app.sh
++```
++
++Quit the old GUI before installing. Installation and effective-language changes restart the service/connection. Open the new app through Finder.
++
++Test each language through macOS per-application language preferences. Check the window, menu bar, saved-network dialogs, scan/connect/disconnect statuses and diagnostics. Verify long English/Spanish text remains legible in the resizable window.
++
++Use an SSID with accents, quotes and percent signs to check literal display and continuity of stored credentials. A successful saved profile should remain usable across language changes. Check the GUI and agent have the same language after reopening.
++
++Catalogs, format arguments, syntax, C ABI and security regressions passed on Linux. Native Swift/ObjC++ builds, localized layout, runtime XPC/Keychain and signature behavior have not run here. Prior kext hardware tests do not replace these app checks.
+--- a/Resources/en.lproj/Localizable.strings
++++ b/Resources/en.lproj/Localizable.strings
+@@ -0,0 +1,147 @@
++/* Ath10k Connectivity 1.0.0. Preserve printf argument types and order. */
++
++"\nEconomia STA %@ · TX %.1f dBm · limite AP %u dB · perdas do AP %u" = "\nSTA power saving %@ · TX %.1f dBm · AP limit %u dB · AP misses %u";
++"\nPCIe idle %@ · acordar/repousar %@/%@ · falhas %@\nFirmware: estatísticas %@ · formato não interpretado %@ · eventos desconhecidos %@ · RF bloqueado %@" = "\nPCIe idle %@ · wakes/sleeps %@/%@ · failures %@\nFirmware: statistics %@ · unsupported format %@ · unknown events %@ · RF blocked %@";
++"\nQoS %@ · EDCA contador %@ · atualizações %@\nTX BE/BK/VI/VO %@/%@/%@/%@ · admissão descartada %@" = "\nQoS %@ · EDCA count %@ · updates %@\nTX BE/BK/VI/VO %@/%@/%@/%@ · admission drops %@";
++"\nTaxa amostrada TX %.1f / RX %.1f Mb/s · idade %.1f s" = "\nSampled rate TX %.1f / RX %.1f Mb/s · age %.1f s";
++"\nTaxa do firmware indisponível" = "\nFirmware rate unavailable";
++" · ruído %d dBm (%.1f s)" = " · noise %d dBm (%.1f s)";
++" · ruído indisponível" = " · noise unavailable";
++" · temperatura %d °C" = " · temperature %d °C";
++"%@ · %@ · canal %ld" = "%@ · %@ · channel %ld";
++"%@ · Canal %ld" = "%@ · Channel %ld";
++"%@ · WPA2-Personal/AES e redes abertas · Fechar a janela mantém a conexão na barra de menus." = "%@ · WPA2-Personal/AES and open networks · Closing the window keeps the connection in the menu bar.";
++"2,4 GHz" = "2.4 GHz";
++"A busca inicial pode levar cerca de 35 segundos." = "The initial scan may take about 35 seconds.";
++"A conexão não terminou em 25 segundos. Confira a senha e o sinal; a sessão será liberada." = "The connection did not complete within 25 seconds. Check the password and signal; the session will be released.";
++"A kext rejeitou a chave nova. A sessão será encerrada sem reinstalar a chave." = "The kext rejected the new key. The session will end without reinstalling the key.";
++"A prioridade mais alta é tentada primeiro. Entre APs da mesma rede, preferimos o sinal mais forte. Redes abertas só entram na conexão automática quando já foram salvas por você." = "The highest priority is tried first. Among access points for the same network, the strongest signal is preferred. Open networks are used for automatic connection only after you have saved them.";
++"A renovação WPA2 exige Ath10kMac 0.0.73." = "WPA2 rekeying requires Ath10kMac 0.0.73.";
++"A renovação/resposta WPA2 não foi confirmada em oito segundos." = "WPA2 rekeying/response was not confirmed within eight seconds.";
++"A senha WPA2 precisa ter 8 a 63 bytes." = "The WPA2 password must contain 8 to 63 bytes.";
++"A verificação consulta captive.apple.com pela interface Wi-Fi, até uma vez por minuto. Um resultado inconclusivo não significa que a Internet parou." = "The check contacts captive.apple.com through the Wi-Fi interface, at most once per minute. An inconclusive result does not mean that Internet access has stopped.";
++"Aberta" = "Open";
++"Abrir ao iniciar a sessão" = "Open at login";
++"Abrir página de autenticação" = "Open sign-in page";
++"Aguardando Ath10kMac. As redes aparecerão quando a kext estiver disponível." = "Waiting for Ath10kMac. Networks will appear when the kext is available.";
++"Aguardando a varredura inicial…" = "Waiting for the initial scan…";
++"Aguardando endereço IP…" = "Waiting for an IP address…";
++"Aguardando o serviço de Wi-Fi…" = "Waiting for the Wi-Fi service…";
++"App %@ · ABI %u · Kext %@\nRuntime %@ · Scan %@ (geração %u)\nInterface %@ · Link %@ · Associação %u · Segurança %u\nCanal %ld · largura %ld MHz · NSS %ld · RSSI estimado %ld dBm\nRedes %u · Estado %s" = "App %@ · ABI %u · Kext %@\nRuntime %@ · Scan %@ (generation %u)\nInterface %@ · Link %@ · Association %u · Security %u\nChannel %ld · width %ld MHz · NSS %ld · estimated RSSI %ld dBm\nNetworks %u · State %s";
++"Associado" = "Associated";
++"Associado a %@. Aguardando DHCP/endereço IP…" = "Associated with %@. Waiting for DHCP/IP address…";
++"Associado. Verificando o endereço IP da interface…" = "Associated. Checking the interface’s IP address…";
++"Associando à rede…" = "Associating with the network…";
++"Autorize o item de início nos Ajustes do Sistema." = "Allow the login item in System Settings.";
++"Canal %ld · %ld MHz · %ld fluxo(s)" = "Channel %ld · %ld MHz · %ld spatial stream(s)";
++"Cancelando e liberando a sessão no firmware…" = "Canceling and releasing the firmware session…";
++"Cancelar" = "Cancel";
++"Cancelar busca" = "Cancel scan";
++"Cancelar conexão" = "Cancel connection";
++"Comunicação interrompida. Aguardando o driver…" = "Communication interrupted. Waiting for the driver…";
++"Conectando ao serviço de Wi-Fi…" = "Connecting to the Wi-Fi service…";
++"Conectando… associação %u, segurança %u." = "Connecting… association %u, security %u.";
++"Conectar" = "Connect";
++"Conectar automaticamente às redes conhecidas" = "Automatically connect to known networks";
++"Conecte a uma rede para adicioná-la aqui." = "Connect to a network to add it here.";
++"Conexão DFS ainda não habilitada. Use canais 1–13, 36–48 ou 149–165." = "DFS connection is not enabled. Use channels 1–13, 36–48 or 149–165.";
++"Conexão automática" = "Automatic connection";
++"Conexão manual interrompida por você pausa a conexão automática até clicar em Retomar. Senha incorreta gera espera progressiva entre tentativas." = "Manually disconnecting pauses automatic connection until you select Resume. An incorrect password causes progressively longer waits between attempts.";
++"Confira a senha WPA2: 8 a 63 bytes. Não foi possível iniciar a negociação." = "Check the WPA2 password: 8 to 63 bytes. Could not start negotiation.";
++"Copiar diagnóstico sem dados da rede" = "Copy diagnostics without network details";
++"Desconectado" = "Disconnected";
++"Desconectado. A interface está pronta para outra rede." = "Disconnected. The interface is ready for another network.";
++"Desconectando…" = "Disconnecting…";
++"Desconectar" = "Disconnect";
++"Diagnóstico" = "Diagnostics";
++"Digite a senha WPA2 desta rede." = "Enter the WPA2 password for this network.";
++"Economia de energia Wi-Fi (STA)" = "Wi-Fi power saving (STA)";
++"Encerrar a conexão Wi-Fi?" = "End the Wi-Fi connection?";
++"Esquecer %@?" = "Forget %@?";
++"Esquecer rede e senha" = "Forget network and password";
++"Esquecer…" = "Forget…";
++"Esta kext oferece somente o cache inicial. Scan novo requer Ath10kMac 0.0.73." = "This kext provides only the initial cache. New scans require Ath10kMac 0.0.73.";
++"Esta rede exige uma segurança ainda não suportada ou não informa o SSID." = "This network requires unsupported security or does not advertise its SSID.";
++"Falha WPA2: %s." = "WPA2 failure: %s.";
++"Falha ao transmitir EAPOL." = "Failed to transmit EAPOL.";
++"IP atribuído: %@" = "IP address assigned: %@";
++"Informe o SSID oculto (1 a 32 bytes UTF-8). Requer kext 0.0.82." = "Enter the hidden SSID (1 to 32 UTF-8 bytes). Requires kext 0.0.82.";
++"Instale o app em /Applications antes de ativar o início automático. A autorização é gerenciada pelos Ajustes do Sistema." = "Install the app in /Applications before enabling launch at login. Authorization is managed in System Settings.";
++"Internet não verificada" = "Internet access not checked";
++"Internet verificada pela interface Wi-Fi" = "Internet access verified through the Wi-Fi interface";
++"Kext interrompida: %s." = "Kext interrupted: %s.";
++"Keychain: %ld. Verifique a autorização de acesso do app." = "Keychain: %ld. Check the app’s access authorization.";
++"Nenhuma rede disponível" = "No networks available";
++"Nome exato da rede oculta (SSID)" = "Exact hidden network name (SSID)";
++"Não foi possível abrir a kext (0x%x). Confira a versão e se outro app mantém a sessão." = "Could not open the kext (0x%x). Check its version and whether another app owns the session.";
++"Não foi possível cancelar (0x%x)." = "Could not cancel (0x%x).";
++"Não foi possível desconectar (0x%x)." = "Could not disconnect (0x%x).";
++"Não foi possível iniciar o serviço de Wi-Fi: %@" = "Could not start the Wi-Fi service: %@";
++"Não iniciou a conexão (0x%x). Verifique o diagnóstico e se a interface está habilitada." = "Could not start the connection (0x%x). Check diagnostics and whether the interface is enabled.";
++"O app mantém a autenticação e a renovação das chaves. Sair encerra a conexão." = "The app maintains authentication and key renewal. Quitting ends the connection.";
++"O nome será usado somente para o BSSID selecionado. A busca permanece passiva." = "The name will be used only for the selected BSSID. Scanning remains passive.";
++"Pesquisando redes nos canais habilitados pelo driver…" = "Scanning for networks on channels enabled by the driver…";
++"Pesquisando redes…" = "Scanning for networks…";
++"Pesquisar redes" = "Scan for networks";
++"Pesquisar redes a cada dois minutos" = "Scan for networks every two minutes";
++"Possível portal de autenticação" = "Possible captive portal";
++"Preferências" = "Preferences";
++"Prioridade: %ld" = "Priority: %ld";
++"Procurando a kext…" = "Looking for the kext…";
++"Procurando o driver…" = "Looking for the driver…";
++"Página" = "Page";
++"Recuperando o driver; aguardando a nova interface…" = "Recovering the driver; waiting for the new interface…";
++"Recuperar driver" = "Recover driver";
++"Recuperar o driver após interrupção ou suspensão" = "Recover the driver after an interruption or sleep";
++"Recuperação pausada após três tentativas. Consulte o diagnóstico e reinicie o computador se necessário." = "Recovery paused after three attempts. Check diagnostics and restart the computer if needed.";
++"Recuperação pelo app requer Ath10kMac 0.0.73." = "Recovery through the app requires Ath10kMac 0.0.73.";
++"Recuperação recusada (0x%x): suspensão, outra sessão ou DMA não liberado. Consulte o diagnóstico." = "Recovery refused (0x%x): sleep, another session or DMA not released. Check diagnostics.";
++"Rede aberta: sem senha" = "Open network: no password";
++"Rede associada" = "Associated network";
++"Rede e credencial removidas." = "Network and credential removed.";
++"Rede oculta" = "Hidden network";
++"Redes" = "Networks";
++"Redes conhecidas" = "Known networks";
++"Redes disponíveis" = "Available networks";
++"Redes salvas após uma conexão bem-sucedida. A senha fica somente no Keychain." = "Networks are saved after a successful connection. Passwords are stored only in Keychain.";
++"Redes, preferências e diagnóstico…" = "Networks, preferences and diagnostics…";
++"Remove o perfil e a senha salva. A conexão atual continua até você desconectar." = "Removes the profile and saved password. The current connection continues until you disconnect.";
++"Resposta EAPOL excedeu o limite." = "EAPOL response exceeded the limit.";
++"Retomar conexão automática" = "Resume automatic connection";
++"Roaming usa uma nova associação e pode interromper brevemente o tráfego. APs da mesma rede precisam ter ganho de pelo menos 12 dB por 12 segundos." = "Roaming uses a new association and may briefly interrupt traffic. An access point for the same network must offer a signal improvement of at least 12 dB for 12 seconds.";
++"Roteador: %@" = "Router: %@";
++"SSID binário" = "Binary SSID";
++"Sair" = "Quit";
++"Sair do Ath10k Connectivity" = "Quit Ath10k Connectivity";
++"Salvar senha no Keychain após conectar" = "Save password in Keychain after connecting";
++"Scan indisponível no momento (0x%x). Aguarde a associação ou a negociação de chaves." = "Scan currently unavailable (0x%x). Wait for association or key negotiation.";
++"Scan novo, recuperação e renovação WPA2 requerem Ath10kMac 0.0.73." = "New scans, recovery and WPA2 rekeying require Ath10kMac 0.0.73.";
++"Segurança não suportada" = "Unsupported security";
++"Selecione uma rede" = "Select a network";
++"Selecione uma rede para conectar." = "Select a network to connect.";
++"Sem comunicação com o driver." = "No communication with the driver.";
++"Senha WPA2 (vazio: usar Keychain)" = "WPA2 password (blank: use Keychain)";
++"Senha salva no Keychain." = "Password saved in Keychain.";
++"Seu adaptador, suas redes." = "Your adapter, your networks.";
++"Sinal indisponível" = "Signal unavailable";
++"Sobre Ath10k Connectivity" = "About Ath10k Connectivity";
++"Teste de Internet inconclusivo" = "Internet check inconclusive";
++"Trocar de AP quando o sinal estiver fraco" = "Switch access point when the signal is weak";
++"Varredura falhou ou foi cancelada. Atualize para obter uma nova lista de redes." = "Scan failed or was canceled. Refresh to obtain a new network list.";
++"Verificando Internet pela interface Wi-Fi…" = "Checking Internet access through the Wi-Fi interface…";
++"Verificar Internet pela interface Ath10k" = "Check Internet access through the Ath10k interface";
++"Wi-Fi desconectado" = "Wi-Fi disconnected";
++"ativa" = "active";
++"ativo" = "active";
++"concluído" = "completed";
++"desativada" = "disabled";
++"desativado" = "disabled";
++"em curso" = "in progress";
++"falhou/cancelado" = "failed/canceled";
++"habilitado" = "enabled";
++"inativo" = "inactive";
++"inicial" = "initial";
++"legado" = "legacy";
++"não" = "no";
++"parado" = "stopped";
++"sim" = "yes";
+--- a/Resources/es.lproj/Localizable.strings
++++ b/Resources/es.lproj/Localizable.strings
+@@ -0,0 +1,147 @@
++/* Ath10k Connectivity 1.0.0. Preserve printf argument types and order. */
++
++"\nEconomia STA %@ · TX %.1f dBm · limite AP %u dB · perdas do AP %u" = "\nAhorro STA %@ · TX %.1f dBm · límite del AP %u dB · pérdidas del AP %u";
++"\nPCIe idle %@ · acordar/repousar %@/%@ · falhas %@\nFirmware: estatísticas %@ · formato não interpretado %@ · eventos desconhecidos %@ · RF bloqueado %@" = "\nPCIe inactivo %@ · despertares/suspensiones %@/%@ · fallos %@\nFirmware: estadísticas %@ · formato no interpretado %@ · eventos desconocidos %@ · RF bloqueada %@";
++"\nQoS %@ · EDCA contador %@ · atualizações %@\nTX BE/BK/VI/VO %@/%@/%@/%@ · admissão descartada %@" = "\nQoS %@ · contador EDCA %@ · actualizaciones %@\nTX BE/BK/VI/VO %@/%@/%@/%@ · descartes de admisión %@";
++"\nTaxa amostrada TX %.1f / RX %.1f Mb/s · idade %.1f s" = "\nTasa muestreada TX %.1f / RX %.1f Mb/s · antigüedad %.1f s";
++"\nTaxa do firmware indisponível" = "\nTasa del firmware no disponible";
++" · ruído %d dBm (%.1f s)" = " · ruido %d dBm (%.1f s)";
++" · ruído indisponível" = " · ruido no disponible";
++" · temperatura %d °C" = " · temperatura %d °C";
++"%@ · %@ · canal %ld" = "%@ · %@ · canal %ld";
++"%@ · Canal %ld" = "%@ · Canal %ld";
++"%@ · WPA2-Personal/AES e redes abertas · Fechar a janela mantém a conexão na barra de menus." = "%@ · WPA2-Personal/AES y redes abiertas · Al cerrar la ventana, la conexión continúa en la barra de menús.";
++"2,4 GHz" = "2,4 GHz";
++"A busca inicial pode levar cerca de 35 segundos." = "La búsqueda inicial puede tardar unos 35 segundos.";
++"A conexão não terminou em 25 segundos. Confira a senha e o sinal; a sessão será liberada." = "La conexión no se completó en 25 segundos. Comprueba la contraseña y la señal; se liberará la sesión.";
++"A kext rejeitou a chave nova. A sessão será encerrada sem reinstalar a chave." = "La kext rechazó la nueva clave. Se finalizará la sesión sin reinstalar la clave.";
++"A prioridade mais alta é tentada primeiro. Entre APs da mesma rede, preferimos o sinal mais forte. Redes abertas só entram na conexão automática quando já foram salvas por você." = "Se intenta primero la prioridad más alta. Entre los puntos de acceso de la misma red, se prefiere la señal más fuerte. Las redes abiertas solo se usan para la conexión automática si ya las has guardado.";
++"A renovação WPA2 exige Ath10kMac 0.0.73." = "La renovación de claves WPA2 requiere Ath10kMac 0.0.73.";
++"A renovação/resposta WPA2 não foi confirmada em oito segundos." = "La renovación/respuesta WPA2 no se confirmó en ocho segundos.";
++"A senha WPA2 precisa ter 8 a 63 bytes." = "La contraseña WPA2 debe contener entre 8 y 63 bytes.";
++"A verificação consulta captive.apple.com pela interface Wi-Fi, até uma vez por minuto. Um resultado inconclusivo não significa que a Internet parou." = "La comprobación consulta captive.apple.com a través de la interfaz Wi-Fi, como máximo una vez por minuto. Un resultado no concluyente no significa que Internet haya dejado de funcionar.";
++"Aberta" = "Abierta";
++"Abrir ao iniciar a sessão" = "Abrir al iniciar sesión";
++"Abrir página de autenticação" = "Abrir página de autenticación";
++"Aguardando Ath10kMac. As redes aparecerão quando a kext estiver disponível." = "Esperando Ath10kMac. Las redes aparecerán cuando la kext esté disponible.";
++"Aguardando a varredura inicial…" = "Esperando la búsqueda inicial…";
++"Aguardando endereço IP…" = "Esperando una dirección IP…";
++"Aguardando o serviço de Wi-Fi…" = "Esperando el servicio Wi-Fi…";
++"App %@ · ABI %u · Kext %@\nRuntime %@ · Scan %@ (geração %u)\nInterface %@ · Link %@ · Associação %u · Segurança %u\nCanal %ld · largura %ld MHz · NSS %ld · RSSI estimado %ld dBm\nRedes %u · Estado %s" = "App %@ · ABI %u · Kext %@\nRuntime %@ · Búsqueda %@ (generación %u)\nInterfaz %@ · Enlace %@ · Asociación %u · Seguridad %u\nCanal %ld · ancho %ld MHz · NSS %ld · RSSI estimado %ld dBm\nRedes %u · Estado %s";
++"Associado" = "Asociado";
++"Associado a %@. Aguardando DHCP/endereço IP…" = "Asociado a %@. Esperando DHCP/dirección IP…";
++"Associado. Verificando o endereço IP da interface…" = "Asociado. Comprobando la dirección IP de la interfaz…";
++"Associando à rede…" = "Asociando con la red…";
++"Autorize o item de início nos Ajustes do Sistema." = "Autoriza el elemento de inicio en Ajustes del Sistema.";
++"Canal %ld · %ld MHz · %ld fluxo(s)" = "Canal %ld · %ld MHz · %ld flujo(s) espacial(es)";
++"Cancelando e liberando a sessão no firmware…" = "Cancelando y liberando la sesión en el firmware…";
++"Cancelar" = "Cancelar";
++"Cancelar busca" = "Cancelar búsqueda";
++"Cancelar conexão" = "Cancelar conexión";
++"Comunicação interrompida. Aguardando o driver…" = "Comunicación interrumpida. Esperando el controlador…";
++"Conectando ao serviço de Wi-Fi…" = "Conectando al servicio Wi-Fi…";
++"Conectando… associação %u, segurança %u." = "Conectando… asociación %u, seguridad %u.";
++"Conectar" = "Conectar";
++"Conectar automaticamente às redes conhecidas" = "Conectar automáticamente a redes conocidas";
++"Conecte a uma rede para adicioná-la aqui." = "Conéctate a una red para añadirla aquí.";
++"Conexão DFS ainda não habilitada. Use canais 1–13, 36–48 ou 149–165." = "La conexión DFS no está habilitada. Usa los canales 1–13, 36–48 o 149–165.";
++"Conexão automática" = "Conexión automática";
++"Conexão manual interrompida por você pausa a conexão automática até clicar em Retomar. Senha incorreta gera espera progressiva entre tentativas." = "Al desconectar manualmente, la conexión automática se pausa hasta seleccionar Reanudar. Una contraseña incorrecta provoca esperas cada vez más largas entre intentos.";
++"Confira a senha WPA2: 8 a 63 bytes. Não foi possível iniciar a negociação." = "Comprueba la contraseña WPA2: entre 8 y 63 bytes. No se pudo iniciar la negociación.";
++"Copiar diagnóstico sem dados da rede" = "Copiar diagnóstico sin datos de la red";
++"Desconectado" = "Desconectado";
++"Desconectado. A interface está pronta para outra rede." = "Desconectado. La interfaz está lista para otra red.";
++"Desconectando…" = "Desconectando…";
++"Desconectar" = "Desconectar";
++"Diagnóstico" = "Diagnóstico";
++"Digite a senha WPA2 desta rede." = "Introduce la contraseña WPA2 de esta red.";
++"Economia de energia Wi-Fi (STA)" = "Ahorro de energía Wi-Fi (STA)";
++"Encerrar a conexão Wi-Fi?" = "¿Finalizar la conexión Wi-Fi?";
++"Esquecer %@?" = "¿Olvidar %@?";
++"Esquecer rede e senha" = "Olvidar red y contraseña";
++"Esquecer…" = "Olvidar…";
++"Esta kext oferece somente o cache inicial. Scan novo requer Ath10kMac 0.0.73." = "Esta kext solo ofrece la caché inicial. Las nuevas búsquedas requieren Ath10kMac 0.0.73.";
++"Esta rede exige uma segurança ainda não suportada ou não informa o SSID." = "Esta red requiere una seguridad aún no compatible o no anuncia su SSID.";
++"Falha WPA2: %s." = "Error WPA2: %s.";
++"Falha ao transmitir EAPOL." = "Error al transmitir EAPOL.";
++"IP atribuído: %@" = "Dirección IP asignada: %@";
++"Informe o SSID oculto (1 a 32 bytes UTF-8). Requer kext 0.0.82." = "Introduce el SSID oculto (entre 1 y 32 bytes UTF-8). Requiere la kext 0.0.82.";
++"Instale o app em /Applications antes de ativar o início automático. A autorização é gerenciada pelos Ajustes do Sistema." = "Instala la app en /Applications antes de activar el inicio automático. La autorización se gestiona en Ajustes del Sistema.";
++"Internet não verificada" = "Acceso a Internet no comprobado";
++"Internet verificada pela interface Wi-Fi" = "Acceso a Internet verificado a través de la interfaz Wi-Fi";
++"Kext interrompida: %s." = "Kext interrumpida: %s.";
++"Keychain: %ld. Verifique a autorização de acesso do app." = "Llavero: %ld. Comprueba la autorización de acceso de la app.";
++"Nenhuma rede disponível" = "No hay redes disponibles";
++"Nome exato da rede oculta (SSID)" = "Nombre exacto de la red oculta (SSID)";
++"Não foi possível abrir a kext (0x%x). Confira a versão e se outro app mantém a sessão." = "No se pudo abrir la kext (0x%x). Comprueba la versión y si otra app mantiene la sesión.";
++"Não foi possível cancelar (0x%x)." = "No se pudo cancelar (0x%x).";
++"Não foi possível desconectar (0x%x)." = "No se pudo desconectar (0x%x).";
++"Não foi possível iniciar o serviço de Wi-Fi: %@" = "No se pudo iniciar el servicio Wi-Fi: %@";
++"Não iniciou a conexão (0x%x). Verifique o diagnóstico e se a interface está habilitada." = "No se pudo iniciar la conexión (0x%x). Comprueba el diagnóstico y si la interfaz está habilitada.";
++"O app mantém a autenticação e a renovação das chaves. Sair encerra a conexão." = "La app mantiene la autenticación y la renovación de claves. Al salir, se finaliza la conexión.";
++"O nome será usado somente para o BSSID selecionado. A busca permanece passiva." = "El nombre se usará solo para el BSSID seleccionado. La búsqueda sigue siendo pasiva.";
++"Pesquisando redes nos canais habilitados pelo driver…" = "Buscando redes en los canales habilitados por el controlador…";
++"Pesquisando redes…" = "Buscando redes…";
++"Pesquisar redes" = "Buscar redes";
++"Pesquisar redes a cada dois minutos" = "Buscar redes cada dos minutos";
++"Possível portal de autenticação" = "Posible portal cautivo";
++"Preferências" = "Preferencias";
++"Prioridade: %ld" = "Prioridad: %ld";
++"Procurando a kext…" = "Buscando la kext…";
++"Procurando o driver…" = "Buscando el controlador…";
++"Página" = "Página";
++"Recuperando o driver; aguardando a nova interface…" = "Recuperando el controlador; esperando la nueva interfaz…";
++"Recuperar driver" = "Recuperar controlador";
++"Recuperar o driver após interrupção ou suspensão" = "Recuperar el controlador tras una interrupción o suspensión";
++"Recuperação pausada após três tentativas. Consulte o diagnóstico e reinicie o computador se necessário." = "Recuperación pausada después de tres intentos. Consulta el diagnóstico y reinicia el equipo si es necesario.";
++"Recuperação pelo app requer Ath10kMac 0.0.73." = "La recuperación desde la app requiere Ath10kMac 0.0.73.";
++"Recuperação recusada (0x%x): suspensão, outra sessão ou DMA não liberado. Consulte o diagnóstico." = "Recuperación rechazada (0x%x): suspensión, otra sesión o DMA sin liberar. Consulta el diagnóstico.";
++"Rede aberta: sem senha" = "Red abierta: sin contraseña";
++"Rede associada" = "Red asociada";
++"Rede e credencial removidas." = "Red y credencial eliminadas.";
++"Rede oculta" = "Red oculta";
++"Redes" = "Redes";
++"Redes conhecidas" = "Redes conocidas";
++"Redes disponíveis" = "Redes disponibles";
++"Redes salvas após uma conexão bem-sucedida. A senha fica somente no Keychain." = "Las redes se guardan después de una conexión exitosa. La contraseña se almacena solo en el Llavero.";
++"Redes, preferências e diagnóstico…" = "Redes, preferencias y diagnóstico…";
++"Remove o perfil e a senha salva. A conexão atual continua até você desconectar." = "Elimina el perfil y la contraseña guardada. La conexión actual continúa hasta que te desconectes.";
++"Resposta EAPOL excedeu o limite." = "La respuesta EAPOL superó el límite.";
++"Retomar conexão automática" = "Reanudar conexión automática";
++"Roaming usa uma nova associação e pode interromper brevemente o tráfego. APs da mesma rede precisam ter ganho de pelo menos 12 dB por 12 segundos." = "El roaming usa una nueva asociación y puede interrumpir brevemente el tráfico. Un punto de acceso de la misma red debe ofrecer una mejora de señal de al menos 12 dB durante 12 segundos.";
++"Roteador: %@" = "Router: %@";
++"SSID binário" = "SSID binario";
++"Sair" = "Salir";
++"Sair do Ath10k Connectivity" = "Salir de Ath10k Connectivity";
++"Salvar senha no Keychain após conectar" = "Guardar la contraseña en el Llavero después de conectar";
++"Scan indisponível no momento (0x%x). Aguarde a associação ou a negociação de chaves." = "Búsqueda no disponible en este momento (0x%x). Espera a que termine la asociación o la negociación de claves.";
++"Scan novo, recuperação e renovação WPA2 requerem Ath10kMac 0.0.73." = "Las nuevas búsquedas, la recuperación y la renovación de claves WPA2 requieren Ath10kMac 0.0.73.";
++"Segurança não suportada" = "Seguridad no compatible";
++"Selecione uma rede" = "Selecciona una red";
++"Selecione uma rede para conectar." = "Selecciona una red para conectar.";
++"Sem comunicação com o driver." = "Sin comunicación con el controlador.";
++"Senha WPA2 (vazio: usar Keychain)" = "Contraseña WPA2 (en blanco: usar el Llavero)";
++"Senha salva no Keychain." = "Contraseña guardada en el Llavero.";
++"Seu adaptador, suas redes." = "Tu adaptador, tus redes.";
++"Sinal indisponível" = "Señal no disponible";
++"Sobre Ath10k Connectivity" = "Acerca de Ath10k Connectivity";
++"Teste de Internet inconclusivo" = "Comprobación de Internet no concluyente";
++"Trocar de AP quando o sinal estiver fraco" = "Cambiar de punto de acceso cuando la señal sea débil";
++"Varredura falhou ou foi cancelada. Atualize para obter uma nova lista de redes." = "La búsqueda falló o se canceló. Actualiza para obtener una nueva lista de redes.";
++"Verificando Internet pela interface Wi-Fi…" = "Comprobando Internet a través de la interfaz Wi-Fi…";
++"Verificar Internet pela interface Ath10k" = "Comprobar Internet a través de la interfaz Ath10k";
++"Wi-Fi desconectado" = "Wi-Fi desconectado";
++"ativa" = "activo";
++"ativo" = "activo";
++"concluído" = "completada";
++"desativada" = "desactivado";
++"desativado" = "desactivado";
++"em curso" = "en curso";
++"falhou/cancelado" = "fallida/cancelada";
++"habilitado" = "habilitado";
++"inativo" = "inactivo";
++"inicial" = "inicial";
++"legado" = "heredado";
++"não" = "no";
++"parado" = "detenido";
++"sim" = "sí";
+--- a/Resources/pt-BR.lproj/Localizable.strings
++++ b/Resources/pt-BR.lproj/Localizable.strings
+@@ -0,0 +1,147 @@
++/* Ath10k Connectivity 1.0.0. Preserve printf argument types and order. */
++
++"\nEconomia STA %@ · TX %.1f dBm · limite AP %u dB · perdas do AP %u" = "\nEconomia STA %@ · TX %.1f dBm · limite AP %u dB · perdas do AP %u";
++"\nPCIe idle %@ · acordar/repousar %@/%@ · falhas %@\nFirmware: estatísticas %@ · formato não interpretado %@ · eventos desconhecidos %@ · RF bloqueado %@" = "\nPCIe idle %@ · acordar/repousar %@/%@ · falhas %@\nFirmware: estatísticas %@ · formato não interpretado %@ · eventos desconhecidos %@ · RF bloqueado %@";
++"\nQoS %@ · EDCA contador %@ · atualizações %@\nTX BE/BK/VI/VO %@/%@/%@/%@ · admissão descartada %@" = "\nQoS %@ · EDCA contador %@ · atualizações %@\nTX BE/BK/VI/VO %@/%@/%@/%@ · admissão descartada %@";
++"\nTaxa amostrada TX %.1f / RX %.1f Mb/s · idade %.1f s" = "\nTaxa amostrada TX %.1f / RX %.1f Mb/s · idade %.1f s";
++"\nTaxa do firmware indisponível" = "\nTaxa do firmware indisponível";
++" · ruído %d dBm (%.1f s)" = " · ruído %d dBm (%.1f s)";
++" · ruído indisponível" = " · ruído indisponível";
++" · temperatura %d °C" = " · temperatura %d °C";
++"%@ · %@ · canal %ld" = "%@ · %@ · canal %ld";
++"%@ · Canal %ld" = "%@ · Canal %ld";
++"%@ · WPA2-Personal/AES e redes abertas · Fechar a janela mantém a conexão na barra de menus." = "%@ · WPA2-Personal/AES e redes abertas · Fechar a janela mantém a conexão na barra de menus.";
++"2,4 GHz" = "2,4 GHz";
++"A busca inicial pode levar cerca de 35 segundos." = "A busca inicial pode levar cerca de 35 segundos.";
++"A conexão não terminou em 25 segundos. Confira a senha e o sinal; a sessão será liberada." = "A conexão não terminou em 25 segundos. Confira a senha e o sinal; a sessão será liberada.";
++"A kext rejeitou a chave nova. A sessão será encerrada sem reinstalar a chave." = "A kext rejeitou a chave nova. A sessão será encerrada sem reinstalar a chave.";
++"A prioridade mais alta é tentada primeiro. Entre APs da mesma rede, preferimos o sinal mais forte. Redes abertas só entram na conexão automática quando já foram salvas por você." = "A prioridade mais alta é tentada primeiro. Entre APs da mesma rede, preferimos o sinal mais forte. Redes abertas só entram na conexão automática quando já foram salvas por você.";
++"A renovação WPA2 exige Ath10kMac 0.0.73." = "A renovação WPA2 exige Ath10kMac 0.0.73.";
++"A renovação/resposta WPA2 não foi confirmada em oito segundos." = "A renovação/resposta WPA2 não foi confirmada em oito segundos.";
++"A senha WPA2 precisa ter 8 a 63 bytes." = "A senha WPA2 precisa ter 8 a 63 bytes.";
++"A verificação consulta captive.apple.com pela interface Wi-Fi, até uma vez por minuto. Um resultado inconclusivo não significa que a Internet parou." = "A verificação consulta captive.apple.com pela interface Wi-Fi, até uma vez por minuto. Um resultado inconclusivo não significa que a Internet parou.";
++"Aberta" = "Aberta";
++"Abrir ao iniciar a sessão" = "Abrir ao iniciar a sessão";
++"Abrir página de autenticação" = "Abrir página de autenticação";
++"Aguardando Ath10kMac. As redes aparecerão quando a kext estiver disponível." = "Aguardando Ath10kMac. As redes aparecerão quando a kext estiver disponível.";
++"Aguardando a varredura inicial…" = "Aguardando a varredura inicial…";
++"Aguardando endereço IP…" = "Aguardando endereço IP…";
++"Aguardando o serviço de Wi-Fi…" = "Aguardando o serviço de Wi-Fi…";
++"App %@ · ABI %u · Kext %@\nRuntime %@ · Scan %@ (geração %u)\nInterface %@ · Link %@ · Associação %u · Segurança %u\nCanal %ld · largura %ld MHz · NSS %ld · RSSI estimado %ld dBm\nRedes %u · Estado %s" = "App %@ · ABI %u · Kext %@\nRuntime %@ · Scan %@ (geração %u)\nInterface %@ · Link %@ · Associação %u · Segurança %u\nCanal %ld · largura %ld MHz · NSS %ld · RSSI estimado %ld dBm\nRedes %u · Estado %s";
++"Associado" = "Associado";
++"Associado a %@. Aguardando DHCP/endereço IP…" = "Associado a %@. Aguardando DHCP/endereço IP…";
++"Associado. Verificando o endereço IP da interface…" = "Associado. Verificando o endereço IP da interface…";
++"Associando à rede…" = "Associando à rede…";
++"Autorize o item de início nos Ajustes do Sistema." = "Autorize o item de início nos Ajustes do Sistema.";
++"Canal %ld · %ld MHz · %ld fluxo(s)" = "Canal %ld · %ld MHz · %ld fluxo(s)";
++"Cancelando e liberando a sessão no firmware…" = "Cancelando e liberando a sessão no firmware…";
++"Cancelar" = "Cancelar";
++"Cancelar busca" = "Cancelar busca";
++"Cancelar conexão" = "Cancelar conexão";
++"Comunicação interrompida. Aguardando o driver…" = "Comunicação interrompida. Aguardando o driver…";
++"Conectando ao serviço de Wi-Fi…" = "Conectando ao serviço de Wi-Fi…";
++"Conectando… associação %u, segurança %u." = "Conectando… associação %u, segurança %u.";
++"Conectar" = "Conectar";
++"Conectar automaticamente às redes conhecidas" = "Conectar automaticamente às redes conhecidas";
++"Conecte a uma rede para adicioná-la aqui." = "Conecte a uma rede para adicioná-la aqui.";
++"Conexão DFS ainda não habilitada. Use canais 1–13, 36–48 ou 149–165." = "Conexão DFS ainda não habilitada. Use canais 1–13, 36–48 ou 149–165.";
++"Conexão automática" = "Conexão automática";
++"Conexão manual interrompida por você pausa a conexão automática até clicar em Retomar. Senha incorreta gera espera progressiva entre tentativas." = "Conexão manual interrompida por você pausa a conexão automática até clicar em Retomar. Senha incorreta gera espera progressiva entre tentativas.";
++"Confira a senha WPA2: 8 a 63 bytes. Não foi possível iniciar a negociação." = "Confira a senha WPA2: 8 a 63 bytes. Não foi possível iniciar a negociação.";
++"Copiar diagnóstico sem dados da rede" = "Copiar diagnóstico sem dados da rede";
++"Desconectado" = "Desconectado";
++"Desconectado. A interface está pronta para outra rede." = "Desconectado. A interface está pronta para outra rede.";
++"Desconectando…" = "Desconectando…";
++"Desconectar" = "Desconectar";
++"Diagnóstico" = "Diagnóstico";
++"Digite a senha WPA2 desta rede." = "Digite a senha WPA2 desta rede.";
++"Economia de energia Wi-Fi (STA)" = "Economia de energia Wi-Fi (STA)";
++"Encerrar a conexão Wi-Fi?" = "Encerrar a conexão Wi-Fi?";
++"Esquecer %@?" = "Esquecer %@?";
++"Esquecer rede e senha" = "Esquecer rede e senha";
++"Esquecer…" = "Esquecer…";
++"Esta kext oferece somente o cache inicial. Scan novo requer Ath10kMac 0.0.73." = "Esta kext oferece somente o cache inicial. Scan novo requer Ath10kMac 0.0.73.";
++"Esta rede exige uma segurança ainda não suportada ou não informa o SSID." = "Esta rede exige uma segurança ainda não suportada ou não informa o SSID.";
++"Falha WPA2: %s." = "Falha WPA2: %s.";
++"Falha ao transmitir EAPOL." = "Falha ao transmitir EAPOL.";
++"IP atribuído: %@" = "IP atribuído: %@";
++"Informe o SSID oculto (1 a 32 bytes UTF-8). Requer kext 0.0.82." = "Informe o SSID oculto (1 a 32 bytes UTF-8). Requer kext 0.0.82.";
++"Instale o app em /Applications antes de ativar o início automático. A autorização é gerenciada pelos Ajustes do Sistema." = "Instale o app em /Applications antes de ativar o início automático. A autorização é gerenciada pelos Ajustes do Sistema.";
++"Internet não verificada" = "Internet não verificada";
++"Internet verificada pela interface Wi-Fi" = "Internet verificada pela interface Wi-Fi";
++"Kext interrompida: %s." = "Kext interrompida: %s.";
++"Keychain: %ld. Verifique a autorização de acesso do app." = "Keychain: %ld. Verifique a autorização de acesso do app.";
++"Nenhuma rede disponível" = "Nenhuma rede disponível";
++"Nome exato da rede oculta (SSID)" = "Nome exato da rede oculta (SSID)";
++"Não foi possível abrir a kext (0x%x). Confira a versão e se outro app mantém a sessão." = "Não foi possível abrir a kext (0x%x). Confira a versão e se outro app mantém a sessão.";
++"Não foi possível cancelar (0x%x)." = "Não foi possível cancelar (0x%x).";
++"Não foi possível desconectar (0x%x)." = "Não foi possível desconectar (0x%x).";
++"Não foi possível iniciar o serviço de Wi-Fi: %@" = "Não foi possível iniciar o serviço de Wi-Fi: %@";
++"Não iniciou a conexão (0x%x). Verifique o diagnóstico e se a interface está habilitada." = "Não iniciou a conexão (0x%x). Verifique o diagnóstico e se a interface está habilitada.";
++"O app mantém a autenticação e a renovação das chaves. Sair encerra a conexão." = "O app mantém a autenticação e a renovação das chaves. Sair encerra a conexão.";
++"O nome será usado somente para o BSSID selecionado. A busca permanece passiva." = "O nome será usado somente para o BSSID selecionado. A busca permanece passiva.";
++"Pesquisando redes nos canais habilitados pelo driver…" = "Pesquisando redes nos canais habilitados pelo driver…";
++"Pesquisando redes…" = "Pesquisando redes…";
++"Pesquisar redes" = "Pesquisar redes";
++"Pesquisar redes a cada dois minutos" = "Pesquisar redes a cada dois minutos";
++"Possível portal de autenticação" = "Possível portal de autenticação";
++"Preferências" = "Preferências";
++"Prioridade: %ld" = "Prioridade: %ld";
++"Procurando a kext…" = "Procurando a kext…";
++"Procurando o driver…" = "Procurando o driver…";
++"Página" = "Página";
++"Recuperando o driver; aguardando a nova interface…" = "Recuperando o driver; aguardando a nova interface…";
++"Recuperar driver" = "Recuperar driver";
++"Recuperar o driver após interrupção ou suspensão" = "Recuperar o driver após interrupção ou suspensão";
++"Recuperação pausada após três tentativas. Consulte o diagnóstico e reinicie o computador se necessário." = "Recuperação pausada após três tentativas. Consulte o diagnóstico e reinicie o computador se necessário.";
++"Recuperação pelo app requer Ath10kMac 0.0.73." = "Recuperação pelo app requer Ath10kMac 0.0.73.";
++"Recuperação recusada (0x%x): suspensão, outra sessão ou DMA não liberado. Consulte o diagnóstico." = "Recuperação recusada (0x%x): suspensão, outra sessão ou DMA não liberado. Consulte o diagnóstico.";
++"Rede aberta: sem senha" = "Rede aberta: sem senha";
++"Rede associada" = "Rede associada";
++"Rede e credencial removidas." = "Rede e credencial removidas.";
++"Rede oculta" = "Rede oculta";
++"Redes" = "Redes";
++"Redes conhecidas" = "Redes conhecidas";
++"Redes disponíveis" = "Redes disponíveis";
++"Redes salvas após uma conexão bem-sucedida. A senha fica somente no Keychain." = "Redes salvas após uma conexão bem-sucedida. A senha fica somente no Keychain.";
++"Redes, preferências e diagnóstico…" = "Redes, preferências e diagnóstico…";
++"Remove o perfil e a senha salva. A conexão atual continua até você desconectar." = "Remove o perfil e a senha salva. A conexão atual continua até você desconectar.";
++"Resposta EAPOL excedeu o limite." = "Resposta EAPOL excedeu o limite.";
++"Retomar conexão automática" = "Retomar conexão automática";
++"Roaming usa uma nova associação e pode interromper brevemente o tráfego. APs da mesma rede precisam ter ganho de pelo menos 12 dB por 12 segundos." = "Roaming usa uma nova associação e pode interromper brevemente o tráfego. APs da mesma rede precisam ter ganho de pelo menos 12 dB por 12 segundos.";
++"Roteador: %@" = "Roteador: %@";
++"SSID binário" = "SSID binário";
++"Sair" = "Sair";
++"Sair do Ath10k Connectivity" = "Sair do Ath10k Connectivity";
++"Salvar senha no Keychain após conectar" = "Salvar senha no Keychain após conectar";
++"Scan indisponível no momento (0x%x). Aguarde a associação ou a negociação de chaves." = "Scan indisponível no momento (0x%x). Aguarde a associação ou a negociação de chaves.";
++"Scan novo, recuperação e renovação WPA2 requerem Ath10kMac 0.0.73." = "Scan novo, recuperação e renovação WPA2 requerem Ath10kMac 0.0.73.";
++"Segurança não suportada" = "Segurança não suportada";
++"Selecione uma rede" = "Selecione uma rede";
++"Selecione uma rede para conectar." = "Selecione uma rede para conectar.";
++"Sem comunicação com o driver." = "Sem comunicação com o driver.";
++"Senha WPA2 (vazio: usar Keychain)" = "Senha WPA2 (vazio: usar Keychain)";
++"Senha salva no Keychain." = "Senha salva no Keychain.";
++"Seu adaptador, suas redes." = "Seu adaptador, suas redes.";
++"Sinal indisponível" = "Sinal indisponível";
++"Sobre Ath10k Connectivity" = "Sobre Ath10k Connectivity";
++"Teste de Internet inconclusivo" = "Teste de Internet inconclusivo";
++"Trocar de AP quando o sinal estiver fraco" = "Trocar de AP quando o sinal estiver fraco";
++"Varredura falhou ou foi cancelada. Atualize para obter uma nova lista de redes." = "Varredura falhou ou foi cancelada. Atualize para obter uma nova lista de redes.";
++"Verificando Internet pela interface Wi-Fi…" = "Verificando Internet pela interface Wi-Fi…";
++"Verificar Internet pela interface Ath10k" = "Verificar Internet pela interface Ath10k";
++"Wi-Fi desconectado" = "Wi-Fi desconectado";
++"ativa" = "ativa";
++"ativo" = "ativo";
++"concluído" = "concluído";
++"desativada" = "desativada";
++"desativado" = "desativado";
++"em curso" = "em curso";
++"falhou/cancelado" = "falhou/cancelado";
++"habilitado" = "habilitado";
++"inativo" = "inativo";
++"inicial" = "inicial";
++"legado" = "legado";
++"não" = "não";
++"parado" = "parado";
++"sim" = "sim";
+--- a/VALIDATION.md
++++ b/VALIDATION.md
+@@ -1,109 +1,17 @@
+-# Validação 0.5.4 / Ath10kMac 0.0.91
++# Validation — Connectivity 1.0.0 / Ath10kMac 0.0.91
+ 
+-Executado neste ambiente Linux: ligação C/C++ de `AthAgentPeerTrusted` pelo header de produção; supplicant e ScanFreshness com ASan/UBSan; sintaxe dos oito arquivos Swift pelo parser tree-sitter; `sh -n` para scripts. Logs `validation-054-linkage.log`, `validation-054-security.log` e `validation-054-swift-syntax.log`. A análise de sintaxe não compila nem verifica tipos Swift/AppKit.
++Passed on Linux:
+ 
+-**Ainda pendentes:** build Xcode Debug/Release, execução de GUI/serviço e assinatura, Finder/Launch Services, run loop de Foundation com XPC/timers/notificações de repouso, Keychain e rádio. Os testes relevantes e o procedimento de atualização estão em `RELEASE-0.5.4.md`.
++- 145 keys × 3 languages; full lookup coverage, non-empty UTF-8 values and matching printf types/order.
++- InternetState Codable values, XPC commands/preferences and peer verification retained.
++- Production C/C++ linkage for `AthAgentPeerTrusted`.
++- WPA2 and ScanFreshness regressions with AddressSanitizer/UndefinedBehaviorSanitizer.
++- Grammar parsing of nine app Swift files and the Swift smoke test; syntax parsing does not constitute a native typecheck.
++- Shell syntax and Xcode localized variant/resource structure, version 1.0.0/build 11, Intel architecture and menu-bar metadata.
++- Existing kext contents compared by SHA-256 with the delivered 0.0.91 archive.
+ 
+-A kext 0.0.91 permanece idêntica, com seus resultados anteriores em `Evidence-0.0.91`. Os logs abaixo são históricos e não validam a abertura da GUI da 0.5.4.
++Native checks are supplied by `scripts/validate-macos.sh`: Debug/Release with strict concurrency, ad-hoc signature validation, compiled translation tables, Swift Bundle lookup/format tests and Objective-C lookup through the agent language environment.
+ 
+----
++Still to run on a Mac: those native checks, localized GUI/layout, Finder activation, launchd/XPC, Keychain prompts/profile continuity and changing the app language. See `RELEASE-1.0.0.md`.
+ 
+-# Validação 0.5.3 / Ath10kMac 0.0.86
+-
+-Executado no host Linux nesta versão: `python3 tests/test_agent_linkage.py` e `scripts/test-security.sh`, com ligação C/C++ pelo header de produção, supplicant e política ScanFreshness com ASan/UBSan. Logs `validation-053-linkage.log` e `validation-053-security.log`. O teste de ABI reproduziu o erro na 0.5.2 e passou com o header da 0.5.3. Ele usa um stub de Foundation e não substitui a compilação do corpo Objective-C++ no SDK do macOS. A suíte da kext tem seus próprios logs no projeto Ath10kMac 0.0.86.
+-
+-**Não executados:** build nativo Swift/ObjC++, assinatura/código em execução, LaunchAgent/XPC, Keychain, UI e rádio. O novo serviço precisa dos ensaios abaixo no Mac, além dos testes anteriores de tráfego e repouso. São critérios de aceitação, não resultados já aprovados.
+-
+-## Build e serviço
+-
+-1. Executar `./scripts/validate-macos.sh`: Debug/Release, concorrência completa, assinatura ad-hoc, Info.plist 0.5.3, arquitetura, ícone e recursos. Conferir também `make clean && make kext` na kext e a proteção de símbolos/frames.
+-2. Instalar o app em `/Applications`, abrir sem sudo e verificar o serviço com `launchctl print gui/$(id -u)/br.com.jonasw8.ath10k.connectivity.agent`. Somente o processo `--agent` deve possuir a sessão IOUserClient; a GUI deve receber snapshots.
+-3. Conectar aberto/WPA2, aguardar IP, manter tráfego e fechar janela/encerrar GUI. Manter pelo menos três GTK rekeys com a GUI fechada; reabrir deve mostrar a associação existente. O menu não deve atrasar EAPOL.
+-4. Com GUI fechada e autojoin/recuperação habilitados, desligar/religar o AP e suspender/despertar. Confirmar scan novo, credenciais do Keychain e reconexão sem abertura da GUI. Desconexão manual deve conservar a pausa de autojoin.
+-5. Encerrar o processo do agente durante tráfego. launchd deve reiniciá-lo; a kext deve drenar a sessão antiga e o motor novo deve aguardar estado disponível. Não reutilizar chaves/PN da conexão anterior. Recuperação em quarentena continua recusada.
+-6. Abrir duas instâncias de GUI: uma única sessão de motor, snapshots coerentes e conexão/rekey sem disputa. Testar cliente antigo depois de atualizar o executável: assinatura/hash diferente deve ser recusado; abrir o app atualizado deve renovar o registro.
+-7. Testar XPC com outro executável/UID: não aceitar conexão/comandos. Cliente não pode transmitir senha a serviço sem assinatura válida correspondente. Esses casos dependem de execução nativa; os testes C++ não os cobrem.
+-8. Atualizar e mover o app; testar reconexão da GUI após interrupção XPC. Nenhuma resposta antiga pode substituir snapshot mais recente/época nova. Senha não deve aparecer em diagnóstico, preferências ou argumentos launchd.
+-9. Autorizar Keychain em uma conexão manual. Autojoin sem GUI deve usar credencial acessível sem diálogo; Keychain bloqueado/autorização ausente deve aguardar e informar o erro na próxima abertura. Testar esquecimento e alteração de prioridade/autojoin em perfil.
+-10. Fechar GUI, executar `./scripts/uninstall-agent.sh`, conferir fim da sessão e remoção somente do plist próprio. Abrir novamente registra o motor. Preferência de login da GUI é independente do RunAtLoad do motor.
+-
+-## Rádio, QoS e energia
+-
+-1. AP80/AP160 com STA80; TIM/DTIM, Country e Power Constraint. Confirmar valores de potência/regra e beacon aceito; potência física precisa de medição.
+-2. IPv4/IPv6 e VLAN com classes DSCP/PCP: conferir TID/AC e latência sob carga; ACM obrigatório deve rebaixar sem derrubar o runtime. Renovar chaves durante mudança EDCA: Busy deve resultar em nova tentativa, sem perda de posse.
+-3. Alterar WMM/EDCA, ERP, slot/preâmbulo, HT-SMPS e VHT Operating Mode/NSS no AP. Conferir contadores e aplicação após créditos/ECHO; exercer mudança durante uma transação e CSA simultânea.
+-4. Tráfego, DHCP/IPv6/multicast, RX com QoS presente/removido, A-MSDU/BA/replay, GTK/PTK rekey, scan e 20/40/80 MHz. Repetir velocidade e tráfego prolongado, sem inferir desempenho das versões anteriores.
+-5. Economia STA desligada/ligada: verificar Ath10kPCIeIdleEnabled, TargetWakes/Sleeps e WakeFailures; medir consumo e latência. Conferir wake antes de MMIO sob ISR/worker e falha segura quando o PCI não responde. Repetir sleep/wake com GUI fechada.
+-6. Estatísticas TX/RX/ruído com firmware conhecido e layout estendido não interpretado. Valor indisponível não deve virar dado inventado; ruído isolado não deve renovar a idade de taxa antiga. Comparar contadores com captura RF quando disponível.
+-7. Capturar `./scripts/test-runtime.sh` na pasta da kext. QCA9377 exige evidência física GET_TARGET_INFO/CE0/CE1 e identidade; as correções da 0.0.86 ainda precisam dessa confirmação.
+-
+-As validações anteriores abaixo são históricas; o encerramento da GUI agora conserva o serviço e a sessão.
+-
+-# Validação 0.5.1 / Ath10kMac 0.0.83
+-
+-Executado no host: supplicant e ScanFreshness compartilhado com o driver do aplicativo, com ASan/UBSan. Conferir `validation-051-host.log`.
+-
+-Ainda necessário no macOS: `./scripts/validate-macos.sh`, execução Swift/ObjC++, UI, IOKit, Keychain e rádio. Repetir os ensaios da 0.5.0 abaixo e incluir:
+-
+-- Scan recusado por Busy não renova a data dos resultados e permite nova tentativa.
+-- Scan cancelado/falho não habilita conexão nem roaming com dados incompletos.
+-- Depois de perder o AP, autojoin somente ocorre após nova geração concluída com sucesso.
+-- Reabertura/rematching não confunde geração zero com o scan da sessão anterior.
+-
+-# Validação 0.5.0 / Ath10kMac 0.0.82
+-
+-Executado neste ambiente Linux: tests do supplicant com ASan/UBSan (validation-security-050.log), ABI do header conferida contra a kext e revisão de código. Swift/AppKit/ObjC++ não foram compilados nem executados. A suite da kext e os testes específicos estão no projeto Ath10kMac.
+-
+-Ensaios novos no Mac, ainda pendentes:
+-
+-1. scripts/validate-macos.sh: builds Debug/Release, concorrência Swift e recursos.
+-2. Desligar AP: watchdog ou WMI beacon miss devem levar a teardown, scan novo e autojoin. Desconexão manual não deve reconectar.
+-3. Dois APs do mesmo SSID/segurança: ganho de 12 dB com sinal fraco persistente, nova associação após 12 s, intervalo mínimo de 120 s; conferir PTK/GTK novos e interrupção breve do tráfego.
+-4. Rede oculta aberta e WPA2: SSID digitado, UTF-8 até 32 bytes, salvar Keychain, reiniciar app e testar autojoin no BSSID salvo. Outro BSSID oculto não recebe a credencial automaticamente.
+-5. Economia STA ligada/desligada, scan, GTK/PTK rekey e desconexão com PS ativo; confirmar Ath10kStationPowerSaveApplied e ausência de TX enquanto a manutenção está bloqueada.
+-6. AP em DFS permitido para o país/local: associação e CSA, canais não permitidos rejeitados; repetir CSA 80->20->40->80 e confirmar beacon/largura antes de liberar TX.
+-7. IPv6 Neighbor Discovery, multicast IPv4/mDNS e broadcast/DHCP. Conferir filtro de assinaturas e listas acima da capacidade.
+-8. Repetir suspensão/despertar e velocidade anteriores. Os resultados do usuário em versões antigas não validam estas mudanças novas.
+-9. QCA9377: capturar test-runtime.sh e conferir GET_TARGET_INFO, descritores CE0/CE1 e identidade. A ausência de resposta CE1 ainda não está corrigida.
+-
+-# Ensaios anteriores — 0.4.1 / 0.0.73
+-
+-Executado neste ambiente: suite C++ do supplicant com vetores criptográficos
+-independentes para o handshake inicial, GTK novo, GTK repetido, replay, MIC
+-corrompido, PTK novo, retransmissão, cancelamento de M1 não autenticado e GTK
+-após PTK novo. ASan/UBSan. Ver `validation-security.log`.
+-Os resultados finais da suite da kext estão no projeto Ath10kMac.
+-
+-Não executado: build nativo Swift/ObjC++, execução da interface, assinatura,
+-Keychain, início com a sessão, DHCP/Internet, rematching PCI e WPA2 no hardware.
+-A 0.4.1 corrige as declarações @Published e capturas dos Tasks apontadas pelo
+-compilador do usuário. Foi feita revisão de código e conferência do pacote;
+-a correção ainda precisa de build nativo. As etapas abaixo são os critérios
+-de aceitação no Mac, não testes já aprovados.
+-
+-1. `./scripts/validate-macos.sh`: compila Debug e Release e confere Info.plist,
+-   arquitetura x86_64, AppIcon e ausência de referência a runtime fraco da kext
+-   no processo separado `make kext`/check-kext-symbols.
+-2. Abrir sem sudo: somente barra de menus, sem Dock. Abrir/fechar a janela.
+-3. Conectar WPA2 com senha nova; confirmar IP da interface enX Ath10k e navegar.
+-   Abrir o menu enquanto o handshake está em andamento: não deve interromper.
+-4. Desconectar, conectar outra rede, cancelar durante associação e usar senha
+-   incorreta. A kext deve liberar a sessão para nova tentativa, sem Abort global.
+-5. Salvar rede, encerrar/reabrir, autojoin. Desconexão manual deve pausar autojoin.
+-   Desativar autojoin no perfil, mudar prioridade e esquecer rede/credencial.
+-6. Iniciar scan conectado e desconectado; mudar AP próximo; conferir rede nova.
+-   Cancelar scan e iniciar outro. Redes DFS podem aparecer mas não conectar.
+-7. Roteador com GTK rekey curto (por exemplo 60 s): manter ping/tráfego durante
+-   pelo menos três renovações. Confirmar link/IP preservados e segurança fase 5.
+-   Testar também PTK rekey se o roteador permitir. Capturar test-runtime.sh.
+-   Na captura EAPOL, M4/resposta GTK deve sair após a confirmação de instalação,
+-   não imediatamente após o pedido; não entregar RX da época anterior.
+-8. Suspender/despertar e testar desaparecimento/retorno do driver. Recuperação
+-   deve respeitar limites de tentativas e recusar DMA em quarentena. Sem
+-   autorecover, o botão Recuperar deve permitir tentativa manual.
+-9. Conferir Internet sem cabo; depois com cabo: IP/link Wi-Fi continuam lidos da
+-   interface própria. Com portal, a indicação é apenas 'possível portal'.
+-10. Instalar em /Applications, assinar com identidade estável, ativar início com
+-    a sessão e entrar novamente. Verificar comportamento do Keychain.
+-11. Repetir velocidade na mesma banda/AP sem cabo. Referência do usuário na
+-    0.0.72: 334 Mbps download /154 Mbps upload; ainda não medida na 0.0.73.
++The user reported good speed and working wake from sleep on QCA6174 with kext 0.0.91. This app release leaves the kext unchanged. Earlier app/kext logs remain historical records.
+--- a/scripts/check-app-bundle.sh
++++ b/scripts/check-app-bundle.sh
+@@ -6,8 +6,8 @@
+ plist="$app/Contents/Info.plist"
+ plist_value() { /usr/libexec/PlistBuddy -c "Print :$1" "$plist"; }
+ [ "$(plist_value CFBundleIdentifier)" = 'br.com.jonasw8.Ath10k-Connectivity' ]
+-[ "$(plist_value CFBundleShortVersionString)" = '0.5.4' ]
+-[ "$(plist_value CFBundleVersion)" = '10' ]
++[ "$(plist_value CFBundleShortVersionString)" = '1.0.0' ]
++[ "$(plist_value CFBundleVersion)" = '11' ]
+ [ "$(plist_value CFBundlePackageType)" = 'APPL' ]
+ [ "$(plist_value LSUIElement)" = 'true' ]
+ background=$(plist_value LSBackgroundOnly 2>/dev/null || true)
+@@ -17,8 +17,14 @@
+ [ -x "$app/Contents/MacOS/$executable" ]
+ /usr/bin/lipo -verify_arch x86_64 "$app/Contents/MacOS/$executable"
+ [ -f "$app/Contents/Resources/Assets.car" ]
++[ "$(plist_value CFBundleDevelopmentRegion)" = 'en' ]
++for language in en pt-BR es; do
++    strings="$app/Contents/Resources/$language.lproj/Localizable.strings"
++    [ -f "$strings" ]
++    /usr/bin/plutil -lint "$strings" >/dev/null
++done
+ icon=$(plist_value CFBundleIconFile)
+ case "$icon" in *.icns) ;; *) icon="$icon.icns" ;; esac
+ [ -f "$app/Contents/Resources/$icon" ]
+ /usr/bin/codesign --verify --strict "$app"
+-echo 'Ath10k Connectivity 0.5.4: bundle, executável Intel, recursos e assinatura conferidos.'
++echo 'Ath10k Connectivity 1.0.0: bundle, executável Intel, recursos e assinatura conferidos.'
+--- a/scripts/test-localization-macos.sh
++++ b/scripts/test-localization-macos.sh
+@@ -0,0 +1,30 @@
++#!/bin/sh
++set -eu
++cd "$(dirname "$0")/.."
++[ "$(uname -s)" = Darwin ] || { echo 'Execute no macOS com Xcode completo.' >&2; exit 1; }
++[ "$#" -eq 1 ] || { echo 'Uso: test-localization-macos.sh /caminho/Ath10k Connectivity.app' >&2; exit 1; }
++app=$1
++test_dir=$(mktemp -d)
++trap 'rm -rf "$test_dir"' EXIT HUP INT TERM
++xcrun swiftc -parse-as-library 'Ath10k Connectivity/Localization.swift' tests/LocalizationSmoke.swift -o "$test_dir/swift-smoke"
++"$test_dir/swift-smoke" "$app"
++smoke="$test_dir/Smoke.app"
++mkdir -p "$smoke/Contents/MacOS" "$smoke/Contents/Resources"
++cat > "$smoke/Contents/Info.plist" <<'PLIST'
++<?xml version="1.0" encoding="UTF-8"?>
++<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
++<plist version="1.0"><dict>
++<key>CFBundleIdentifier</key><string>br.com.jonasw8.Ath10kConnectivity.LocalizationSmoke</string>
++<key>CFBundleExecutable</key><string>smoke</string>
++<key>CFBundlePackageType</key><string>APPL</string>
++<key>CFBundleDevelopmentRegion</key><string>en</string>
++</dict></plist>
++PLIST
++for language in en pt-BR es; do
++    /usr/bin/ditto "$app/Contents/Resources/$language.lproj" "$smoke/Contents/Resources/$language.lproj"
++done
++xcrun clang -fobjc-arc -fblocks -Wall -Wextra -Werror -framework Foundation \
++    -I 'Ath10k Connectivity/Driver' tests/LocalizationSmoke.m -o "$smoke/Contents/MacOS/smoke"
++for language in en pt-BR es; do
++    ATH10K_APP_LANGUAGE="$language" "$smoke/Contents/MacOS/smoke" "$language"
++done
+--- a/scripts/validate-macos.sh
++++ b/scripts/validate-macos.sh
+@@ -4,11 +4,13 @@
+ [ "$(uname -s)" = Darwin ] || { echo 'Execute no macOS com Xcode completo.' >&2; exit 1; }
+ sh scripts/test-security.sh
+ python3 tests/test_agent_linkage.py
++python3 tests/test_localizations.py
+ for configuration in Debug Release; do
+     xcodebuild -project 'Ath10k Connectivity.xcodeproj' -scheme 'Ath10k Connectivity' \
+         -configuration "$configuration" -derivedDataPath build CODE_SIGNING_ALLOWED=NO SWIFT_STRICT_CONCURRENCY=complete build
+     app="build/Build/Products/$configuration/Ath10k Connectivity.app"
+     /usr/bin/codesign --force --sign - "$app"
+     sh scripts/check-app-bundle.sh "$app"
++    sh scripts/test-localization-macos.sh "$app"
+ done
+ echo 'Build Debug/Release, assinatura ad-hoc e recursos conferidos. Execute os ensaios XPC e de hardware de VALIDATION.md.'
+--- a/tests/LocalizationSmoke.m
++++ b/tests/LocalizationSmoke.m
+@@ -0,0 +1,21 @@
++#import <Foundation/Foundation.h>
++#import "AthLocalization.h"
++
++int main(int argc, const char *argv[]) {
++    @autoreleasepool {
++        if (argc != 2) return 2;
++        NSString *language = [NSString stringWithUTF8String:argv[1]];
++        NSDictionary *networks = @{@"en": @"Networks", @"pt-BR": @"Redes", @"es": @"Redes"};
++        if (![AthL(@"Redes") isEqualToString:networks[language]]) return 3;
++        NSString *ssid = @"Rede oculta %n %@ café \"测试\"";
++        NSString *title = [NSString stringWithFormat:AthL(@"Esquecer %@?"), ssid];
++        if (![title containsString:ssid]) return 4;
++        NSString *status = [NSString stringWithFormat:AthL(@"Kext interrompida: %s."), "runtime-irq-mask"];
++        if (![status containsString:@"runtime-irq-mask"]) return 5;
++        if (![language isEqualToString:@"pt-BR"] && [status hasPrefix:@"Kext interrompida:"]) return 6;
++        NSString *radio = [NSString stringWithFormat:AthL(@"Canal %ld · %ld MHz · %ld fluxo(s)"), 112L, 80L, 2L];
++        if (![radio containsString:@"112"] || ![radio containsString:@"80"]) return 7;
++        NSLog(@"PASS: native Objective-C localization for %@", language);
++    }
++    return 0;
++}
+--- a/tests/LocalizationSmoke.swift
++++ b/tests/LocalizationSmoke.swift
+@@ -0,0 +1,29 @@
++import Foundation
++
++@main
++struct LocalizationSmoke {
++    static func main() {
++        precondition(CommandLine.arguments.count == 2)
++        let appURL = URL(fileURLWithPath: CommandLine.arguments[1])
++        guard let app = Bundle(url: appURL) else { fatalError("App bundle unavailable") }
++        let expected = ["en": "Networks", "pt-BR": "Redes", "es": "Redes"]
++        for language in L10n.supportedLanguages {
++            precondition(app.localizations.contains(language), "Missing bundle language: \(language)")
++            let strings = L10n.bundle(for: language, in: app)
++            precondition(L10n.text("Redes", in: strings) == expected[language])
++            let arbitrarySSID = "Rede oculta %n %@ café \"测试\""
++            let title = L10n.formatted("Esquecer %@?", arguments: [arbitrarySSID], in: strings)
++            precondition(title.contains(arbitrarySSID), "SSID modified by localization")
++            let radio = L10n.formatted("Canal %ld · %ld MHz · %ld fluxo(s)", arguments: [112, 80, 2], in: strings)
++            precondition(radio.contains("112") && radio.contains("80"))
++            precondition(L10n.text("Internet não verificada", in: strings) != "Internet não verificada" || language == "pt-BR")
++        }
++        let fallback = L10n.bundle(for: "unsupported-language", in: app)
++        precondition(L10n.text("Redes", in: fallback) == "Networks")
++        for (preference, expectedLanguage) in [("en-GB", "en"), ("pt-BR", "pt-BR"), ("es-MX", "es")] {
++            let preferred = Bundle.preferredLocalizations(from: L10n.supportedLanguages, forPreferences: [preference])
++            precondition(preferred.first == expectedLanguage)
++        }
++        print("PASS: native Swift Bundle lookup, regional matching, format arguments, literal SSIDs and English fallback.")
++    }
++}
+--- a/tests/test_localizations.py
++++ b/tests/test_localizations.py
+@@ -0,0 +1,86 @@
++#!/usr/bin/env python3
++"""Check catalog coverage and printf ABI before a localized build."""
++import json
++from pathlib import Path
++import re
++
++ROOT = Path(__file__).resolve().parents[1]
++APP = ROOT / 'Ath10k Connectivity'
++LANGUAGES = ('en', 'pt-BR', 'es')
++ENTRY = re.compile(r'("(?:\\.|[^"\\])*")\s*=\s*("(?:\\.|[^"\\])*")\s*;')
++FORMAT = re.compile(r'%(?:\d+\$)?[-+ #0]*(?:\d+|\*)?(?:\.(?:\d+|\*))?(?:hh|ll|[hljztL])?[@diouxXfFeEgGaAcCsSpn%]')
++
++def read_catalog(path):
++    text = re.sub(r'/\*.*?\*/', '', path.read_text(encoding='utf-8'), flags=re.S)
++    pairs = [(json.loads(k), json.loads(v)) for k, v in ENTRY.findall(text)]
++    assert not ENTRY.sub('', text).strip(), f'{path}: invalid strings syntax'
++    assert len(pairs) == len(dict(pairs)), f'{path}: duplicate keys'
++    return dict(pairs)
++
++def formats(text):
++    tokens = FORMAT.findall(text)
++    assert not FORMAT.sub('', text).count('%'), f'Invalid printf token: {text!r}'
++    # No positional reordering is used in these tables; exact types/order matter.
++    assert not any(t.endswith('n') for t in tokens), 'Unsafe printf %n'
++    return [x for x in tokens if x != '%%']
++
++catalogs = {language: read_catalog(ROOT / 'Resources' / (language + '.lproj') / 'Localizable.strings') for language in LANGUAGES}
++base = catalogs['pt-BR']
++for language, catalog in catalogs.items():
++    assert catalog.keys() == base.keys(), f'{language}: missing/extra translations'
++    for key, value in catalog.items():
++        assert value.strip(), f'{language}: empty value for {key!r}'
++        assert formats(key) == formats(value), f'{language}: printf types/order differ for {key!r}'
++
++used = set()
++for path in APP.rglob('*.swift'):
++    source = path.read_text()
++    for key in re.findall(r'L10n\.(?:text|format)\(\s*("(?:\\.|[^"\\])*")', source):
++        used.add(json.loads(key))
++for path in APP.rglob('*.mm'):
++    for key in re.findall(r'AthL\(@("(?:\\.|[^"\\])*")\)', path.read_text()):
++        used.add(json.loads(key))
++used.update(('sim', 'não'))
++states = APP / 'InterfaceStatus.swift'
++wire_states = re.findall(r'case\s+\w+\s*=\s*("(?:\\.|[^"\\])*")', states.read_text())
++assert [json.loads(x) for x in wire_states] == [
++    'Internet não verificada', 'Verificando Internet pela interface Wi-Fi…',
++    'Internet verificada pela interface Wi-Fi', 'Possível portal de autenticação',
++    'Teste de Internet inconclusivo'
++], 'InternetState Codable values must retain compatibility with the previous agent'
++used.update(json.loads(x) for x in wire_states)
++assert used <= base.keys(), f'Missing lookup keys: {used - base.keys()}'
++
++# Detect an omitted lookup, including values nested in a ternary expression.
++literal = re.compile(r'@?"(?:\\.|[^"\\])*"')
++for path in [*APP.glob('*.swift'), APP / 'Driver/AthDriver.mm']:
++    if path.name == 'InterfaceStatus.swift':
++        continue  # Raw enum values are translated by localizedDescription.
++    source = path.read_text()
++    for match in literal.finditer(source):
++        try:
++            key = json.loads(match.group().removeprefix('@'))
++        except json.JSONDecodeError:
++            continue  # Swift interpolated strings are inspected separately.
++        if key in base:
++            prefix = source[max(0, match.start() - 140):match.start()]
++            assert re.search(r'(?:L10n\.(?:text|format)|AthL)\([^\n]*$', prefix), f'{path.name}: untranslated {key!r}'
++
++agent = (APP / 'ConnectionAgent.swift').read_text()
++assert '"EnvironmentVariables": ["ATH10K_APP_LANGUAGE": L10n.language]' in agent
++assert 'AthAgentPeerTrusted(value)' in agent and 'AthAgentPeerTrusted(connection)' in agent
++assert 'preferences: [String: Bool]' in agent
++driver = (APP / 'Driver/AthDriver.mm').read_text()
++assert 'App 0.5.' not in driver
++assert 'objectForInfoDictionaryKey:@"CFBundleShortVersionString"' in driver
++assert 'AthL(@"br.com.' not in driver
++
++project = (ROOT / 'Ath10k Connectivity.xcodeproj/project.pbxproj').read_text()
++assert project.count('MARKETING_VERSION = 1.0.0;') == 2
++assert project.count('CURRENT_PROJECT_VERSION = 11;') == 2
++assert 'isa = PBXVariantGroup;' in project
++for language in LANGUAGES:
++    assert language + '.lproj/Localizable.strings' in project
++assert 'Localizable.strings in Resources' in project
++assert project.count('INFOPLIST_KEY_LSUIElement = YES;') == 2
++print(f'PASS: {len(base)} keys × {len(LANGUAGES)} languages; {len(used)} lookups covered; printf arguments, version and agent contract preserved.')
+--- a/validation-100.json
++++ b/validation-100.json
+@@ -0,0 +1,30 @@
++{
++  "app_version": "1.0.0",
++  "build": 11,
++  "kext_version": "0.0.91",
++  "languages": [
++    "en",
++    "pt-BR",
++    "es"
++  ],
++  "catalog_keys_per_language": 145,
++  "checks": {
++    "catalog_coverage_printf": "passed",
++    "c_cpp_abi": "passed",
++    "supplicant_asan_ubsan": "passed",
++    "scan_freshness_asan_ubsan": "passed",
++    "swift_grammar_files": 10,
++    "swift_grammar": "passed",
++    "shell_syntax": "passed",
++    "project_openstep_and_resource_graph": "passed"
++  },
++  "not_run": [
++    "native_xcode_build",
++    "native_swift_typecheck",
++    "native_localization_smoke",
++    "localized_gui_layout",
++    "launchd_xpc_runtime",
++    "new_app_keychain_runtime"
++  ],
++  "kext_hardware_user_report": "Good speed and working wake from sleep on QCA6174; driver remains unchanged."
++}

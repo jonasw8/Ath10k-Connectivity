@@ -1,0 +1,93 @@
+--- a/Ath10k Connectivity/NetworkModel.swift
++++ b/Ath10k Connectivity/NetworkModel.swift
+@@ -29,10 +29,19 @@
+     @Published var password = ""
+     @Published var status = "Procurando o driver…"
+     @Published var diagnostics = ""
+-    @Published var canConnect = false, canDisconnect = false, canCancel = false
+-    @Published var editing = true, linkUp = false, available = false, scanning = false
+-    @Published var extended = false, connectedSSID = "", connectedBSSID = "", interfaceName = ""
+-    @Published var radio = "", signal = Int(Int32.min)
++    @Published var canConnect = false
++    @Published var canDisconnect = false
++    @Published var canCancel = false
++    @Published var editing = true
++    @Published var linkUp = false
++    @Published var available = false
++    @Published var scanning = false
++    @Published var extended = false
++    @Published var connectedSSID = ""
++    @Published var connectedBSSID = ""
++    @Published var interfaceName = ""
++    @Published var radio = ""
++    @Published var signal = Int(Int32.min)
+     @Published var addresses = InterfaceAddress()
+     @Published var internet = InternetState.unknown
+     @Published var rememberPassword = true
+@@ -75,13 +84,18 @@
+         verifyInternet = defaults.object(forKey: "verifyInternet") as? Bool ?? true
+         profiles = saved.items
+         driver.autoRecover = autoRecover; driver.start()
+-        updates = Timer.publish(every: 0.25, on: .main, in: .common).autoconnect().sink { [weak self] _ in self?.synchronize() }
++        updates = Timer.publish(every: 0.25, on: .main, in: .common).autoconnect().sink { [weak self] _ in
++            Task { @MainActor [weak self] in self?.synchronize() }
++        }
+         let center = NSWorkspace.shared.notificationCenter
+         notifications.append(center.addObserver(forName: NSWorkspace.willSleepNotification, object: nil, queue: .main) { [weak self] _ in
+-            Task { @MainActor in self?.sleeping = true; self?.probe.cancel(); self?.driver.suspend() }
++            Task { @MainActor [weak self] in
++                guard let self else { return }
++                self.sleeping = true; self.probe.cancel(); self.driver.suspend()
++            }
+         })
+         notifications.append(center.addObserver(forName: NSWorkspace.didWakeNotification, object: nil, queue: .main) { [weak self] _ in
+-            Task { @MainActor in
++            Task { @MainActor [weak self] in
+                 guard let self else { return }; self.sleeping = false; self.driver.resume()
+                 self.lastScan = .distantPast; self.nextAutoJoin = Date().addingTimeInterval(3)
+             }
+--- a/Ath10k Connectivity/InterfaceStatus.swift
++++ b/Ath10k Connectivity/InterfaceStatus.swift
+@@ -78,7 +78,7 @@
+         let identity = token
+         let monitor = NWPathMonitor(); self.monitor = monitor
+         monitor.pathUpdateHandler = { [weak self] path in
+-            Task { @MainActor in
++            Task { @MainActor [weak self] in
+                 guard let self, self.token == identity, self.connection == nil else { return }
+                 guard let ownInterface = path.availableInterfaces.first(where: { $0.name == name }) else {
+                     self.finish(.inconclusive); return
+@@ -89,13 +89,13 @@
+                 let connection = NWConnection(host: "captive.apple.com", port: 80, using: parameters)
+                 self.connection = connection
+                 connection.stateUpdateHandler = { [weak self] state in
+-                    Task { @MainActor in
++                    Task { @MainActor [weak self] in
+                         guard let self, self.token == identity else { return }
+                         switch state {
+                         case .ready:
+                             let request = Data("GET /hotspot-detect.html HTTP/1.1\r\nHost: captive.apple.com\r\nConnection: close\r\n\r\n".utf8)
+                             connection.send(content: request, completion: .contentProcessed { [weak self] error in
+-                                Task { @MainActor in
++                                Task { @MainActor [weak self] in
+                                     guard let self, self.token == identity else { return }
+                                     if error != nil { self.finish(.inconclusive) } else { self.receive(identity) }
+                                 }
+@@ -109,7 +109,7 @@
+             }
+         }
+         let timeout = DispatchWorkItem { [weak self] in
+-            Task { @MainActor in
++            Task { @MainActor [weak self] in
+                 guard let self, self.token == identity else { return }; self.finish(.inconclusive)
+             }
+         }
+@@ -119,7 +119,7 @@
+     }
+     private func receive(_ identity: UUID) {
+         connection?.receive(minimumIncompleteLength: 1, maximumLength: 4096) { [weak self] data, _, done, error in
+-            Task { @MainActor in
++            Task { @MainActor [weak self] in
+                 guard let self, self.token == identity else { return }
+                 if let data { self.response.append(data) }
+                 if self.response.count > 16384 { self.finish(.inconclusive); return }

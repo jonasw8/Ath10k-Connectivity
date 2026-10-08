@@ -1,0 +1,302 @@
+# Save as .github/workflows/ath10k-connectivity-release.yml in the app repository.
+# Ath10k Connectivity.xcodeproj, Ath10k Connectivity/, Resources/, scripts/,
+# and tests/ must be at the repository root.
+# Push v1.0.0 for the current release. Future tags must match MARKETING_VERSION.
+# Keep the project's version checks and localization tests up to date as well.
+# This workflow uses ad-hoc signing, as the project's build script does.
+
+name: Ath10k Connectivity Build and Release
+
+on:
+  push:
+    branches: ["**"]
+    tags: ["v*"]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ !startsWith(github.ref, 'refs/tags/') }}
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  build:
+    name: Build and validate Intel app
+    runs-on: macos-15-intel
+    timeout-minutes: 40
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_16.4.app/Contents/Developer
+      CC: /usr/bin/clang
+      CXX: /usr/bin/clang++
+    outputs:
+      version: ${{ steps.metadata.outputs.version }}
+      package_version: ${{ steps.metadata.outputs.package_version }}
+      prerelease: ${{ steps.metadata.outputs.prerelease }}
+      artifact_name: ${{ steps.metadata.outputs.artifact_name }}
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v6.1.0
+        with:
+          persist-credentials: false
+
+      - name: Verify toolchain and project layout
+        run: |
+          set -euo pipefail
+          test "$(uname -m)" = "x86_64"
+          xcodebuild -version
+          xcrun --show-sdk-path
+          python3 --version
+          test -f "Ath10k Connectivity.xcodeproj/project.pbxproj"
+          test -f "Ath10k Connectivity.xcodeproj/xcshareddata/xcschemes/Ath10k Connectivity.xcscheme"
+          test -f "Ath10k Connectivity/Driver/AthAgentSecurity.mm"
+          test -f scripts/test-security.sh
+          test -f scripts/test-localization-macos.sh
+          test -f tests/test_agent_linkage.py
+          test -f tests/test_localizations.py
+          for language in en pt-BR es; do
+            test -f "Resources/$language.lproj/Localizable.strings"
+          done
+
+      - name: Validate project version and release tag
+        id: metadata
+        run: |
+          set -euo pipefail
+          mkdir -p build
+          xcodebuild -project "Ath10k Connectivity.xcodeproj" \
+            -scheme "Ath10k Connectivity" -configuration Release \
+            -derivedDataPath build CODE_SIGNING_ALLOWED=NO \
+            ARCHS=x86_64 ONLY_ACTIVE_ARCH=NO \
+            -showBuildSettings -json > build/build-settings.json
+          python3 - <<'PY'
+          import json
+          import os
+          import re
+          from pathlib import Path
+
+          targets = json.loads(Path("build/build-settings.json").read_text())
+          matches = [item["buildSettings"] for item in targets
+                     if item.get("target") == "Ath10k Connectivity"]
+          if len(matches) != 1:
+              raise SystemExit("Expected exactly one Ath10k Connectivity target.")
+          settings = matches[0]
+          version = settings.get("MARKETING_VERSION", "")
+          build_number = settings.get("CURRENT_PROJECT_VERSION", "")
+          bundle_identifier = settings.get("PRODUCT_BUNDLE_IDENTIFIER", "")
+          deployment_target = settings.get("MACOSX_DEPLOYMENT_TARGET", "")
+          if not re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+", version):
+              raise SystemExit("MARKETING_VERSION must use major.minor.patch.")
+          if not re.fullmatch(r"[0-9]+(?:\.[0-9]+){0,2}", build_number):
+              raise SystemExit("CURRENT_PROJECT_VERSION must be numeric.")
+          if bundle_identifier != "br.com.jonasw8.Ath10k-Connectivity":
+              raise SystemExit("Unexpected app bundle identifier.")
+          if not re.fullmatch(r"[0-9]+\.[0-9]+(?:\.[0-9]+)?", deployment_target):
+              raise SystemExit("Invalid macOS deployment target.")
+          if settings.get("WRAPPER_NAME") != "Ath10k Connectivity.app":
+              raise SystemExit("Unexpected app product name.")
+
+          if os.environ["GITHUB_REF"].startswith("refs/tags/"):
+              tag = os.environ["GITHUB_REF_NAME"]
+              pattern = r"v" + re.escape(version) + r"(?:-[0-9A-Za-z]+(?:[.-][0-9A-Za-z]+)*)?"
+              if not re.fullmatch(pattern, tag):
+                  raise SystemExit(
+                      f"Tag {tag!r} does not match app version {version}. Use v{version}.")
+              package_version = tag[1:]
+              prerelease = "-" in package_version
+          else:
+              package_version = f'{version}-dev.{os.environ["GITHUB_SHA"][:12]}'
+              prerelease = False
+
+          values = {
+              "version": version,
+              "build_number": build_number,
+              "bundle_identifier": bundle_identifier,
+              "deployment_target": deployment_target,
+              "package_version": package_version,
+              "prerelease": str(prerelease).lower(),
+              "artifact_name": f"Ath10k-Connectivity-{package_version}-x86_64",
+          }
+          with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as output:
+              for key, value in values.items():
+                  output.write(f"{key}={value}\n")
+          PY
+
+      - name: Test WPA2, scan freshness, agent linkage, and translations
+        run: |
+          set -euo pipefail
+          sh scripts/test-security.sh
+          python3 tests/test_agent_linkage.py
+          python3 tests/test_localizations.py
+
+      - name: Build Debug and Release, then validate app bundles
+        env:
+          EXPECTED_VERSION: ${{ steps.metadata.outputs.version }}
+          EXPECTED_BUILD_NUMBER: ${{ steps.metadata.outputs.build_number }}
+          EXPECTED_BUNDLE_IDENTIFIER: ${{ steps.metadata.outputs.bundle_identifier }}
+          EXPECTED_DEPLOYMENT_TARGET: ${{ steps.metadata.outputs.deployment_target }}
+        run: |
+          set -euo pipefail
+          for configuration in Debug Release; do
+            xcodebuild -project "Ath10k Connectivity.xcodeproj" \
+              -scheme "Ath10k Connectivity" -configuration "$configuration" \
+              -derivedDataPath build CODE_SIGNING_ALLOWED=NO \
+              ARCHS=x86_64 ONLY_ACTIVE_ARCH=NO \
+              SWIFT_STRICT_CONCURRENCY=complete build
+
+            export APP_PATH="build/Build/Products/$configuration/Ath10k Connectivity.app"
+            /usr/bin/codesign --force --sign - "$APP_PATH"
+            /usr/bin/codesign --verify --strict "$APP_PATH"
+            /usr/bin/plutil -lint "$APP_PATH/Contents/Info.plist"
+            executable="$APP_PATH/Contents/MacOS/Ath10k Connectivity"
+            # lipo expects the input before the architecture list.
+            xcrun lipo "$executable" -verify_arch x86_64
+            test "$(xcrun lipo "$executable" -archs)" = "x86_64"
+
+            python3 - <<'PY'
+          import os
+          import plistlib
+          from pathlib import Path
+
+          app = Path(os.environ["APP_PATH"])
+          info = plistlib.loads((app / "Contents/Info.plist").read_bytes())
+          expected = {
+              "CFBundleIdentifier": os.environ["EXPECTED_BUNDLE_IDENTIFIER"],
+              "CFBundleShortVersionString": os.environ["EXPECTED_VERSION"],
+              "CFBundleVersion": os.environ["EXPECTED_BUILD_NUMBER"],
+              "CFBundlePackageType": "APPL",
+              "CFBundleExecutable": "Ath10k Connectivity",
+              "CFBundleDevelopmentRegion": "en",
+              "LSMinimumSystemVersion": os.environ["EXPECTED_DEPLOYMENT_TARGET"],
+          }
+          for key, value in expected.items():
+              if info.get(key) != value:
+                  raise SystemExit(f"{app}: unexpected {key}: {info.get(key)!r}; expected {value!r}.")
+          if info.get("LSUIElement") is not True:
+              raise SystemExit("The app must retain its menu-bar configuration.")
+          if info.get("LSBackgroundOnly", False) is not False:
+              raise SystemExit("The GUI must not be marked as background-only.")
+          executable = app / "Contents/MacOS" / info["CFBundleExecutable"]
+          if not executable.is_file() or not os.access(executable, os.X_OK):
+              raise SystemExit("Missing or non-executable app binary.")
+          resources = app / "Contents/Resources"
+          if not (resources / "Assets.car").is_file():
+              raise SystemExit("Missing compiled asset catalog.")
+          icon = info.get("CFBundleIconFile")
+          if not isinstance(icon, str) or not icon:
+              raise SystemExit("Missing app icon metadata.")
+          if not icon.endswith(".icns"):
+              icon += ".icns"
+          if not (resources / icon).is_file():
+              raise SystemExit("Missing compiled app icon.")
+          for language in ("en", "pt-BR", "es"):
+              if not (resources / f"{language}.lproj/Localizable.strings").is_file():
+                  raise SystemExit(f"Missing {language} translations.")
+          print(f"Validated {app}: version, menu-bar metadata, icon, executable, and translations.")
+          PY
+            for language in en pt-BR es; do
+              /usr/bin/plutil -lint "$APP_PATH/Contents/Resources/$language.lproj/Localizable.strings"
+            done
+            sh scripts/test-localization-macos.sh "$APP_PATH"
+          done
+
+      - name: Package Release app, documentation, and checksum
+        env:
+          PACKAGE_VERSION: ${{ steps.metadata.outputs.package_version }}
+          BUILD_NUMBER: ${{ steps.metadata.outputs.build_number }}
+          DEPLOYMENT_TARGET: ${{ steps.metadata.outputs.deployment_target }}
+        run: |
+          set -euo pipefail
+          app="build/Build/Products/Release/Ath10k Connectivity.app"
+          stage="build/release"
+          archive="Ath10k-Connectivity-${PACKAGE_VERSION}-x86_64.zip"
+          mkdir -p "$stage" build/dist
+          /usr/bin/ditto "$app" "$stage/Ath10k Connectivity.app"
+          /usr/bin/codesign --verify --strict "$stage/Ath10k Connectivity.app"
+          if [[ -f README.md ]]; then
+            cp README.md "$stage/README.md"
+          fi
+          for license in LICENSE LICENSE.txt LICENSE.md COPYING; do
+            if [[ -f "$license" ]]; then
+              cp "$license" "$stage/$license"
+            fi
+          done
+          {
+            printf 'Ath10k Connectivity package: %s\n' "$PACKAGE_VERSION"
+            printf 'App build: %s\nSource commit: %s\n' "$BUILD_NUMBER" "$GITHUB_SHA"
+            printf 'Architecture: x86_64\nMinimum macOS: %s\n' "$DEPLOYMENT_TARGET"
+            printf 'Signature: ad-hoc\nDriver: https://github.com/jonasw8/Ath10kMac\n'
+          } > "$stage/BUILD-INFO.txt"
+
+          # ZIP the signed bundle before artifact upload to preserve permissions.
+          /usr/bin/ditto -c -k --norsrc "$stage" "build/dist/$archive"
+          (cd build/dist && shasum -a 256 "$archive" > "$archive.sha256")
+          unzip -t "build/dist/$archive"
+          verify_dir=$(mktemp -d)
+          trap 'rm -rf "$verify_dir"' EXIT
+          /usr/bin/ditto -x -k "build/dist/$archive" "$verify_dir"
+          test -x "$verify_dir/Ath10k Connectivity.app/Contents/MacOS/Ath10k Connectivity"
+          /usr/bin/codesign --verify --strict "$verify_dir/Ath10k Connectivity.app"
+
+          {
+            printf '### Ath10k Connectivity %s\n\n' "$PACKAGE_VERSION"
+            printf 'Debug and Release builds and automated checks completed for x86_64.\n\n'
+            printf 'Package: \x60%s\x60\n\n' "$archive"
+            cat "build/dist/$archive.sha256"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload build artifacts
+        uses: actions/upload-artifact@v7.0.2
+        with:
+          name: ${{ steps.metadata.outputs.artifact_name }}
+          path: build/dist/*
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 14
+
+  release:
+    name: Publish GitHub Release
+    needs: build
+    if: startsWith(github.ref, 'refs/tags/v') && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - name: Download validated build artifacts
+        uses: actions/download-artifact@v8.0.2
+        with:
+          name: ${{ needs.build.outputs.artifact_name }}
+          path: dist
+
+      - name: Verify package checksum
+        working-directory: dist
+        run: |
+          set -euo pipefail
+          sha256sum --check --strict ./*.sha256
+
+      - name: Create release and attach assets
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+          RELEASE_TAG: ${{ github.ref_name }}
+          PACKAGE_VERSION: ${{ needs.build.outputs.package_version }}
+          PRERELEASE: ${{ needs.build.outputs.prerelease }}
+        run: |
+          set -euo pipefail
+          options=()
+          if [[ "$PRERELEASE" == "true" ]]; then
+            options+=(--prerelease)
+          fi
+          gh release create "$RELEASE_TAG" \
+            "dist/Ath10k-Connectivity-${PACKAGE_VERSION}-x86_64.zip" \
+            "dist/Ath10k-Connectivity-${PACKAGE_VERSION}-x86_64.zip.sha256" \
+            --repo "$GH_REPO" \
+            --verify-tag \
+            --title "Ath10k Connectivity ${PACKAGE_VERSION}" \
+            --generate-notes \
+            "${options[@]}"
