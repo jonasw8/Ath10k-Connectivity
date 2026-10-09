@@ -1,10 +1,3 @@
-# Save as .github/workflows/ath10k-connectivity-release.yml in the app repository.
-# Ath10k Connectivity.xcodeproj, Ath10k Connectivity/, Resources/, scripts/,
-# and tests/ must be at the repository root.
-# Push v1.0.0 for the current release. Future tags must match MARKETING_VERSION.
-# Keep the project's version checks and localization tests up to date as well.
-# This workflow uses ad-hoc signing, as the project's build script does.
-
 name: Ath10k Connectivity Build and Release
 
 on:
@@ -72,6 +65,7 @@ jobs:
             -scheme "Ath10k Connectivity" -configuration Release \
             -derivedDataPath build CODE_SIGNING_ALLOWED=NO \
             ARCHS=x86_64 ONLY_ACTIVE_ARCH=NO \
+            ENABLE_DEBUG_DYLIB=NO ENABLE_PREVIEWS=NO \
             -showBuildSettings -json > build/build-settings.json
           python3 - <<'PY'
           import json
@@ -146,11 +140,17 @@ jobs:
               -scheme "Ath10k Connectivity" -configuration "$configuration" \
               -derivedDataPath build CODE_SIGNING_ALLOWED=NO \
               ARCHS=x86_64 ONLY_ACTIVE_ARCH=NO \
+              ENABLE_DEBUG_DYLIB=NO ENABLE_PREVIEWS=NO \
               SWIFT_STRICT_CONCURRENCY=complete build
 
             export APP_PATH="build/Build/Products/$configuration/Ath10k Connectivity.app"
+            # Nested code must be signed before the enclosing app. This also
+            # covers any Swift runtime dylibs copied into the bundle by Xcode.
+            while IFS= read -r -d '' library; do
+              /usr/bin/codesign --force --sign - "$library"
+            done < <(/usr/bin/find "$APP_PATH/Contents" -type f -name '*.dylib' -print0)
             /usr/bin/codesign --force --sign - "$APP_PATH"
-            /usr/bin/codesign --verify --strict "$APP_PATH"
+            /usr/bin/codesign --verify --deep --strict "$APP_PATH"
             /usr/bin/plutil -lint "$APP_PATH/Contents/Info.plist"
             executable="$APP_PATH/Contents/MacOS/Ath10k Connectivity"
             # lipo expects the input before the architecture list.
@@ -216,7 +216,7 @@ jobs:
           archive="Ath10k-Connectivity-${PACKAGE_VERSION}-x86_64.zip"
           mkdir -p "$stage" build/dist
           /usr/bin/ditto "$app" "$stage/Ath10k Connectivity.app"
-          /usr/bin/codesign --verify --strict "$stage/Ath10k Connectivity.app"
+          /usr/bin/codesign --verify --deep --strict "$stage/Ath10k Connectivity.app"
           if [[ -f README.md ]]; then
             cp README.md "$stage/README.md"
           fi
@@ -240,7 +240,7 @@ jobs:
           trap 'rm -rf "$verify_dir"' EXIT
           /usr/bin/ditto -x -k "build/dist/$archive" "$verify_dir"
           test -x "$verify_dir/Ath10k Connectivity.app/Contents/MacOS/Ath10k Connectivity"
-          /usr/bin/codesign --verify --strict "$verify_dir/Ath10k Connectivity.app"
+          /usr/bin/codesign --verify --deep --strict "$verify_dir/Ath10k Connectivity.app"
 
           {
             printf '### Ath10k Connectivity %s\n\n' "$PACKAGE_VERSION"
