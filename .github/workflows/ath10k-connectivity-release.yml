@@ -45,16 +45,31 @@ jobs:
           xcodebuild -version
           xcrun --show-sdk-path
           python3 --version
-          test -f "Ath10k Connectivity.xcodeproj/project.pbxproj"
-          test -f "Ath10k Connectivity.xcodeproj/xcshareddata/xcschemes/Ath10k Connectivity.xcscheme"
-          test -f "Ath10k Connectivity/Driver/AthAgentSecurity.mm"
-          test -f scripts/test-security.sh
-          test -f scripts/test-localization-macos.sh
-          test -f tests/test_agent_linkage.py
-          test -f tests/test_localizations.py
-          for language in en pt-BR es; do
-            test -f "Resources/$language.lproj/Localizable.strings"
+          printf 'Checking source layout in: %s\n' "$PWD"
+          required_files=(
+            "Ath10k Connectivity.xcodeproj/project.pbxproj"
+            "Ath10k Connectivity.xcodeproj/xcshareddata/xcschemes/Ath10k Connectivity.xcscheme"
+            "Ath10k Connectivity/Driver/AthAgentSecurity.mm"
+            "scripts/test-security.sh"
+            "scripts/test-localization-macos.sh"
+            "tests/test_agent_linkage.py"
+            "tests/test_localizations.py"
+            "Resources/en.lproj/Localizable.strings"
+            "Resources/pt-BR.lproj/Localizable.strings"
+            "Resources/es.lproj/Localizable.strings"
+          )
+          missing=0
+          for source_file in "${required_files[@]}"; do
+            if [[ ! -f "$source_file" ]]; then
+              printf '::error file=%s::Required source file is missing: %s\n' "$source_file" "$source_file"
+              missing=$((missing + 1))
+            fi
           done
+          if (( missing > 0 )); then
+            printf '::error::Missing %s required file(s). Commit the complete source tree, including the shared Xcode scheme.\n' "$missing"
+            exit 1
+          fi
+          printf 'All %s required source files are present.\n' "${#required_files[@]}"
 
       - name: Validate project version and release tag
         id: metadata
