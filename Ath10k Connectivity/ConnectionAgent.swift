@@ -6,21 +6,6 @@ import Darwin
     func perform(_ command: Data, withReply reply: @escaping (Data?) -> Void)
 }
 
-struct AgentCommand: Codable, Sendable {
-    var action: String
-    var bssid: String? = nil
-    var name: String? = nil
-    var password: String? = nil
-    var remember: Bool? = nil
-    var profile: SavedNetwork? = nil
-    var preferences: [String: Bool]? = nil
-    var valid: Bool {
-        let allowed = ["scan", "connect", "disconnect", "cancel", "autojoin", "recover", "profile", "forget", "preferences"]
-        return allowed.contains(action) && (bssid?.utf8.count ?? 0) <= 17 && (name?.utf8.count ?? 0) <= 32 &&
-            (password?.utf8.count ?? 0) <= 64 && (profile?.id.utf8.count ?? 0) <= 128 && (preferences?.count ?? 0) <= 6
-    }
-}
-
 struct AgentSnapshot: Codable, Sendable {
     let epoch: UUID, sequence: UInt64
     let networks: [WiFiNetwork], profiles: [SavedNetwork]
@@ -31,8 +16,14 @@ struct AgentSnapshot: Codable, Sendable {
     let signal: Int, addresses: InterfaceAddress, internet: InternetState
     let credentialMessage: String, autoJoinPaused: Bool, radioOptionsAvailable: Bool, hiddenSSIDAvailable: Bool
     let preferences: [String: Bool]
+    let wifiEnabled: Bool
+    let switching: Bool
+    let activeRadio: ActiveRadio
     @MainActor init(_ model: NetworkModel, epoch: UUID, sequence: UInt64) {
         self.epoch = epoch; self.sequence = sequence
+        wifiEnabled = model.wifiEnabled
+        switching = model.switching
+        activeRadio = model.activeRadio
         networks = model.networks; profiles = model.profiles; status = model.status; diagnostics = model.diagnostics
         canConnect = model.canConnect; canDisconnect = model.canDisconnect; canCancel = model.canCancel; editing = model.editing
         linkUp = model.linkUp; available = model.available; scanning = model.scanning; extended = model.extended
@@ -107,6 +98,7 @@ enum ConnectionAgentServer {
 @MainActor final class ConnectionAgentClient {
     private weak var model: NetworkModel?
     private var connection: NSXPCConnection?
+    private var peerTrust = AgentPeerTrust()
     private var trusted = false, polling = false
     private var generation: UInt64 = 0, lastSequence: UInt64 = 0
     private var epoch: UUID?
@@ -119,7 +111,7 @@ enum ConnectionAgentServer {
     }
     private func open() {
         generation &+= 1; let current = generation
-        trusted = false; polling = false; epoch = nil; lastSequence = 0
+        trusted = false; polling = false; epoch = nil; lastSequence = 0; peerTrust.reset()
         let value = NSXPCConnection(machServiceName: ConnectionAgentServer.name)
         value.remoteObjectInterface = NSXPCInterface(with: AthConnectionAgentAPI.self)
         value.interruptionHandler = { [weak self] in Task { @MainActor in self?.lost(current) } }
@@ -128,15 +120,16 @@ enum ConnectionAgentServer {
     }
     private func lost(_ current: UInt64) {
         guard current == generation else { return }
-        generation &+= 1; let old = connection; connection = nil; trusted = false; polling = false; old?.invalidate()
+        generation &+= 1; let old = connection; connection = nil; trusted = false; polling = false; peerTrust.reset(); old?.invalidate()
         model?.available = false; model?.canConnect = false; model?.canDisconnect = false; model?.canCancel = false
         model?.status = L10n.text("Aguardando o serviço de Wi-Fi…"); retryAt = Date().addingTimeInterval(2)
     }
     private func receive(_ data: Data?, generation current: UInt64, fromPoll: Bool) {
         guard current == generation, let value = connection else { return }
         if fromPoll { polling = false }
-        // Verify the peer before applying a snapshot or ever sending a password.
-        guard AthAgentPeerTrusted(value), let data, data.count <= 524288,
+        // Authenticate this XPC connection once. UID/PID are checked on every
+        // response; interruption/invalidation discards the cached signature.
+        guard verifyPeer(value), let data, data.count <= 524288,
               let snapshot = try? JSONDecoder().decode(AgentSnapshot.self, from: data), snapshot.networks.count <= 64 else { lost(current); return }
         if epoch != snapshot.epoch { epoch = snapshot.epoch; lastSequence = 0 }
         guard snapshot.sequence > lastSequence else { return }
@@ -151,15 +144,24 @@ enum ConnectionAgentServer {
         }) as? AthConnectionAgentAPI else { lost(current); return }
         proxy.snapshot { [weak self] data in Task { @MainActor in self?.receive(data, generation: current, fromPoll: true) } }
     }
+    private func verifyPeer(_ value: NSXPCConnection, force: Bool = false) -> Bool {
+        peerTrust.validate(processID: value.processIdentifier,
+                           sameUser: value.effectiveUserIdentifier == geteuid(), force: force) {
+            AthAgentPeerTrusted(value)
+        }
+    }
     func perform(_ command: AgentCommand) {
-        guard trusted, command.valid, let data = try? JSONEncoder().encode(command), data.count <= 8192 else { return }
+        guard trusted, command.valid, let connection else { return }
         let current = generation
-        guard let proxy = connection?.remoteObjectProxyWithErrorHandler({ [weak self] _ in
+        // Commands, including credentials, always require a fresh signature check.
+        guard verifyPeer(connection, force: true) else { lost(current); return }
+        guard let data = try? JSONEncoder().encode(command), data.count <= 8192 else { return }
+        guard let proxy = connection.remoteObjectProxyWithErrorHandler({ [weak self] _ in
             Task { @MainActor in self?.lost(current) }
         }) as? AthConnectionAgentAPI else { lost(current); return }
         proxy.perform(data) { [weak self] response in Task { @MainActor in self?.receive(response, generation: current, fromPoll: false) } }
     }
-    func stop() { generation &+= 1; trusted = false; connection?.invalidate(); connection = nil }
+    func stop() { generation &+= 1; trusted = false; peerTrust.reset(); connection?.invalidate(); connection = nil }
 }
 
 enum AgentRegistration {

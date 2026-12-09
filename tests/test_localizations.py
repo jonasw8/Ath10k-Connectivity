@@ -76,11 +76,11 @@ assert 'objectForInfoDictionaryKey:@"CFBundleShortVersionString"' in driver
 assert 'AthL(@"br.com.' not in driver
 
 project = (ROOT / 'Ath10k Connectivity.xcodeproj/project.pbxproj').read_text()
-assert project.count('MARKETING_VERSION = 1.0.0;') == 2
-assert project.count('CURRENT_PROJECT_VERSION = 11;') == 2
+assert project.count('MARKETING_VERSION = 2.0.0;') == 2
+assert project.count('CURRENT_PROJECT_VERSION = 19;') == 2
 assert 'isa = PBXVariantGroup;' in project
 for language in LANGUAGES:
     assert language + '.lproj/Localizable.strings' in project
 assert 'Localizable.strings in Resources' in project
 assert project.count('INFOPLIST_KEY_LSUIElement = YES;') == 2
-print(f'PASS: {len(base)} keys × {len(LANGUAGES)} languages; {len(used)} lookups covered; printf arguments, version and agent contract preserved.')
+print(f'PASS: {len(base)} keys × {len(LANGUAGES)} languages; {len(used)} lookups covered; printf arguments, version and agent authentication checks preserved.')

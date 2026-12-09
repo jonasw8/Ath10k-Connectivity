@@ -1,250 +1,75 @@
-# Ath10k Connectivity
+# Ath10k Connectivity 2.0.0
 
-[English](#english) | [Português (Brasil)](#português-brasil)
+[English](README.en.md)
 
-## English
+A versão 2.0.0 reúne as melhorias posteriores à 1.0.0 e mantém o comportamento da 1.1.4, que recebeu retorno positivo em uso real. Esta promoção de versão altera metadados e documentação; não acrescenta mudanças funcionais à 1.1.4.
 
-Ath10k Connectivity is the Wi-Fi connection and network management application for the **[Ath10kMac](https://github.com/jonasw8/Ath10kMac)** driver on macOS.
+Aplicativo para redes abertas e WPA2-Personal/AES com Ath10kMac. A versão **2.0.0, build 19**, oferece **português brasileiro, inglês e espanhol** na janela, barra de menus, preferências, confirmações, mensagens de conexão, Keychain e diagnóstico. O idioma segue a preferência do aplicativo no macOS; inglês é o fallback.
 
-Version **1.0.0** provides a menu bar interface for scanning, connecting, managing saved networks, and monitoring connection status. The application is available in **Brazilian Portuguese, English, and Spanish**.
+Esta versão apresenta um painel compacto inspirado no Wi-Fi do macOS, com **ícone Wi-Fi + 10K** na barra de menus, redes conhecidas em destaque e outras redes recolhíveis. Senha, escolha de banda/BSSID, redes salvas, preferências e diagnóstico abrem em janelas próprias. Redes com os mesmos bytes de SSID e segurança compatível compartilham uma linha; todos os pontos de acesso continuam disponíveis nos detalhes.
 
-### Requirements
+A chave Wi-Fi solicita a desconexão e pausa buscas e novas conexões do app. **Ela não desliga fisicamente o rádio**, pois essa operação não existe no protocolo atual da kext. O agente preserva o estado ao fechar a GUI e reiniciar. O protocolo do [Ath10kMac](https://github.com/jonasw8/Ath10kMac), o Keychain, os identificadores dos perfis e o início silencioso são preservados. Consulte [RELEASE-2.0.0.md](RELEASE-2.0.0.md).
 
-- **macOS 13 or later**.
-- An **Intel (x86_64)** computer.
-- The **[Ath10kMac](https://github.com/jonasw8/Ath10kMac)** driver installed and loaded.
+Na rede conectada, o painel agora mostra a banda ativa, o modo HT/VHT publicado pela kext e a largura negociada: por exemplo, **2,4 GHz · HT40 · 40 MHz** ou **5 GHz · VHT80 · 80 MHz**. Se o modo não estiver disponível, a interface exibe somente os dados conhecidos. O Sobre inclui **Jonas Wander** e o link **github.com/jonasw8**.
 
-The application was developed alongside **Ath10kMac 0.0.91**. Adapter compatibility depends on the driver: the **QCA6174** has been confirmed in use, including recovery after sleep; the **QCA9377** has not yet been tested with this release.
+A abertura manual e o Finder apresentam o painel ancorado no ícone. Foi removida a janela transparente separada que podia aparecer como uma barra vazia. O início automático mantém o painel fechado.
 
-### Features
+A revisão 2.0.0 usa a altura intrínseca do conteúdo SwiftUI e mantém o conteúdo preso ao topo de um contêiner separado. O painel acompanha as mudanças ao pausar/ativar o Wi-Fi e atualizar as redes, sem centralizar o cabeçalho em uma altura antiga. Atualizações de layout não abrem um painel fechado. A compilação e a confirmação visual ainda precisam ser feitas no Mac.
 
-- **Menu bar** interface, with a window for networks, preferences, and diagnostics.
-- Network scanning on **2.4 GHz and 5 GHz**, depending on driver support.
-- Connections to open networks and **WPA2-Personal with AES/CCMP**.
-- Connection status, signal strength, channel, and IP address information.
-- Saved network management, automatic connection, and network priorities.
-- Passwords stored in the **user's Keychain** after a successful connection.
-- Preferences for reconnection, roaming, periodic scanning, and launching at login.
-- A background connection service that maintains WPA2 authentication and key renewal.
-- Connection diagnostics and optional internet access checks through the Ath10k interface.
+Para trocar de rede, clique em outra rede no painel. Se a senha não estiver salva, informe-a nos detalhes antes de iniciar a troca; a rede atual permanece conectada durante esse preenchimento. O agente encerra a sessão anterior, aguarda sua liberação e inicia a nova conexão. Reutiliza uma busca válida; faz outra quando necessário. Uma única placa ainda precisa terminar uma associação para iniciar a seguinte: não há promessa de continuidade da Internet. Cancelar, pausar Wi-Fi, repouso, recuperação e encerramento descartam a troca pendente. A recuperação normal do repouso continua no caminho existente.
 
-The application uses the network interface exposed by Ath10kMac. Current support covers open and WPA2-Personal networks; WPA3/SAE and Enterprise/EAP authentication are not yet available.
+## Compilar e instalar
 
-### Installation and usage
-
-1. Install and load the **[Ath10kMac](https://github.com/jonasw8/Ath10kMac)** driver.
-2. Obtain a compiled copy of **Ath10k Connectivity.app**, or build the project using the instructions below.
-3. Copy the application to the **Applications** folder and double-click it in Finder.
-4. Use the Wi-Fi menu bar icon to select a network and connect. Enter the password when required.
-5. Configure automatic connection and launch at login in preferences, if desired.
-
-The application runs in your user session. **Run the app and its installation scripts without sudo.**
-
-Closing the window keeps the application in the menu bar and preserves the connection. To reopen the window, choose the networks, preferences, and diagnostics option in the menu, or double-click the application again.
-
-When the connection service is active, **Quit Ath10k Connectivity** closes the interface while the service keeps the connection active. To end the connection, choose **Disconnect**.
-
-### Saved networks and priorities
-
-Networks are saved after a successful connection. Passwords are stored in Keychain; profiles and preferences are stored in the user's settings.
-
-Each saved network has a priority from **0 to 100**. A higher priority increases the app's preference for that network during automatic connection. When priorities are equal, the stronger signal takes preference.
-
-Manually disconnecting or canceling a connection pauses automatic connection. Choose **Resume automatic connection** to enable it again.
-
-### Languages
-
-Available languages:
-
-- **Brazilian Portuguese** — `pt-BR`.
-- **English** — `en`.
-- **Spanish** — `es`.
-
-The language follows the macOS application language preference, with English as the fallback. To change the language for this app only, use **System Settings → General → Language & Region → Applications**.
-
-After changing it, quit and reopen the application. Applying a new language to the service restarts the connection. Network names, passwords, and saved profiles are preserved.
-
-### Building
-
-Requires **Xcode 16 or later**, on a compatible macOS version, and **Python 3**.
-
-From the project directory, run:
+Requer macOS 13+, Intel x86_64, Python 3 e Xcode completo compatível com grupos sincronizados (`objectVersion = 77`). Este pacote contém fontes; não inclui um novo `.app` compilado.
 
 ```sh
-sh scripts/build-app.sh
+./scripts/validate-macos.sh
+./scripts/build-app.sh
 ```
 
-The script builds the Debug application, applies an ad-hoc signature, and checks the bundle. The product is generated at:
+A validação compila Debug/Release, verifica versão, assinatura, arquitetura e as três tabelas dentro do produto e executa os testes nativos de localização Swift/Objective-C. O build produz o aplicativo **Release** com assinatura ad-hoc. Para depuração, use `./scripts/build-app.sh Debug` e instale com `./scripts/install-app.sh Debug`.
 
-```text
-build/Build/Products/Debug/Ath10k Connectivity.app
-```
-
-To install the compiled product:
+Encerre a GUI antiga com **Sair do Ath10k Connectivity** antes de atualizar:
 
 ```sh
-sh scripts/install-app.sh
+./scripts/install-app.sh
 ```
 
-When updating, choose **Quit Ath10k Connectivity** before installing. The installer replaces the application, restarts the service, and opens the new version. The Wi-Fi connection will be restarted.
+O instalador copia para `/Applications`, encerra o serviço antigo e abre o novo app por Launch Services. A atualização reinicia a conexão. Execute na sessão gráfica do usuário, sem sudo. Se a pasta exigir autorização, encerre o agente com `./scripts/uninstall-agent.sh` e copie `build/Build/Products/Release/Ath10k Connectivity.app` pelo Finder. Depois abra o novo app normalmente.
 
-If the Applications folder requires authorization, quit the interface, run `sh scripts/uninstall-agent.sh`, copy the new application using Finder, and open it again.
+Depois, abra o `.app` com dois cliques. A GUI conserva a barra de menus sem ícone no Dock; fechar a janela mantém a conexão. O serviço `--agent` continua mantendo WPA2 quando a GUI é encerrada. Cliente e serviço preservam a validação de UID e assinatura/hash do mesmo executável.
 
-To build and validate Debug and Release, including localization resources:
+Com **Abrir ao iniciar a sessão** habilitado, a inicialização automática deve manter a janela fechada. Abra a janela pelo ícone da barra de menus ou pelo Finder. A abertura feita pelo instalador é manual e continua exibindo a janela.
 
-```sh
-sh scripts/validate-macos.sh
-```
+## Idiomas
 
-### Connection service
+Os recursos ficam em `Resources/en.lproj`, `Resources/pt-BR.lproj` e `Resources/es.lproj`. Para alterar apenas o idioma do app, use **Ajustes do Sistema → Geral → Idioma e Região → Aplicativos**. Encerre e reabra a GUI após a mudança.
 
-The service is registered automatically for the current user. It maintains the connection even when the application's interface is closed.
+A GUI envia seu idioma efetivo ao LaunchAgent. Se ele mudar, o serviço é recriado para apresentar os mesmos textos; isso reinicia a conexão. SSIDs reais, BSSIDs, identificadores de credenciais, comandos XPC e códigos técnicos do driver mantêm os valores originais. Senhas e perfis existentes usam as mesmas chaves.
 
-To remove the service, quit the interface and run this command from the project directory:
+Para contribuir com outro idioma, copie uma tabela completa, preserve tipos e ordem dos argumentos printf e registre o idioma no grupo localizado do Xcode e nos dois helpers. Execute `python3 tests/test_localizations.py`.
 
-```sh
-sh scripts/uninstall-agent.sh
-```
+## Comportamento
 
-This ends the connection and removes the service registration. Opening the application again registers the service once more.
+- Senhas no Keychain do usuário e perfis nas preferências. Autojoin usa apenas redes salvas e credenciais acessíveis sem diálogo.
+- Prioridades **0–100**, maiores primeiro; em empate, sinal mais forte. A prioridade é do perfil: duas bandas com o mesmo SSID e segurança não têm prioridades separadas. A escolha manual de BSSID fica nos detalhes. Desconectar/cancelar manualmente pausa autojoin até Retomar.
+- DHCP/IPv6 continuam no macOS. A verificação opcional de Internet usa a interface Ath10k.
+- WPA2, rekey, scan, reconexão e roaming continuam no serviço. Roaming faz nova associação; repouso reconecta pelo caminho de reinicialização existente.
+- O serviço permanece em `~/Library/LaunchAgents/br.com.jonasw8.ath10k.connectivity.agent.plist`. Para removê-lo, feche a GUI e execute `./scripts/uninstall-agent.sh`.
+- Copiar diagnóstico omite SSID/BSSID/IP e senhas. A versão vem do bundle. Taxas do firmware são amostras, não velocidade de download; podem ficar indisponíveis se o formato não for decodificado.
 
-### Reporting issues
+## Consumo de CPU
 
-If the application is waiting for Ath10kMac, confirm that the kext is loaded and that the driver recognizes the adapter.
+A versão 1.0.1 autentica cada conexão XPC e volta a validar a assinatura antes dos comandos, evitando a validação repetida em cada resposta de estado. A interface atualiza apenas os valores que mudaram. As consultas usam 100 ms durante negociação, scan e chaves pendentes, 250 ms em WPA2 estável e 1 s em repouso lógico; durante suspensão o temporizador é parado. Diagnósticos completos passam a ser lidos a cada 5 s.
 
-When opening an issue, include the macOS, application, and kext versions, the adapter model, and the steps to reproduce the issue. Include the app's diagnostics when possible.
+Os dois processos são esperados: GUI e agente de conexão. Use Release para comparar o consumo em [VALIDATION.md](VALIDATION.md). O ganho de CPU/bateria ainda precisa ser medido no Mac afetado.
 
-The copy diagnostics option omits SSID, BSSID, IP addresses, and passwords. Also review screenshots and other logs before publishing them, as they may show information about your network.
+## Validação
 
-### Acknowledgments
+Passaram nesta revisão no Linux: WPA2/rekey e ScanFreshness com ASan/UBSan, política de consultas, ABI C/C++, 188 textos nos três idiomas, sintaxe shell e sete testes do verificador de bundle com ferramentas simuladas. Build Xcode, testes Swift de troca de rede, rádio/geometria, agrupamento/comandos, início automático e cache de autenticação, XPC real, login, GUI e consumo ainda precisam de validação no Mac. `./scripts/validate-macos.sh` reúne os testes nativos; o ensaio de login está em [VALIDATION.md](VALIDATION.md).
 
-- **[OpenIntelWireless](https://github.com/OpenIntelWireless)**, for **[HeliPort](https://github.com/OpenIntelWireless/HeliPort)** and **[itlwm](https://github.com/OpenIntelWireless/itlwm)**, references for Wi-Fi connection applications and drivers on macOS.
-- **[acidanthera](https://github.com/acidanthera)**, for **[MacKernelSDK](https://github.com/acidanthera/MacKernelSDK)**, used by the Ath10kMac driver.
-- **Qualcomm / Qualcomm Atheros** and the **Linux ath10k** developers, for the drivers, firmware, and logic that served as references for Ath10kMac.
-- **Davi**, for providing the laptop with the **QCA6174** used to test the driver.
-- Everyone who contributes testing, translations, issue reports, and improvements.
+O teste gráfico opcional do painel usa a implementação real e precisa ser executado no Mac: ATH10K_RUN_UI_TESTS=1 sh scripts/test-status-panel-macos.sh. O teste verifica redimensionamento automático sem chamar uma função de resize, posição superior do conteúdo, mudanças com o painel fechado e retorno após uma notificação de repouso. Os testes Swift e de interface desta revisão ainda não foram executados aqui.
 
----
+O perfil continua STA aberto/WPA2-Personal/CCMP. Consulte [RELEASE-2.0.0.md](RELEASE-2.0.0.md) e [VALIDATION.md](VALIDATION.md).
 
-## Português (Brasil)
-
-Ath10k Connectivity é o aplicativo de conexão e gerenciamento de redes Wi-Fi para o driver **[Ath10kMac](https://github.com/jonasw8/Ath10kMac)** no macOS.
-
-A versão **1.0.0** oferece uma interface na barra de menu para procurar redes, conectar, gerenciar redes conhecidas e acompanhar o estado da conexão. O aplicativo está disponível em **português brasileiro, inglês e espanhol**.
-
-### Requisitos
-
-- **macOS 13 ou posterior**.
-- Computador **Intel (x86_64)**.
-- Driver **[Ath10kMac](https://github.com/jonasw8/Ath10kMac)** instalado e carregado.
-
-O aplicativo foi desenvolvido em conjunto com a **Ath10kMac 0.0.91**. A compatibilidade com as placas depende do driver: a **QCA6174** foi confirmada em uso, incluindo o retorno do repouso; a **QCA9377** ainda não foi testada nesta versão.
-
-### Recursos
-
-- Interface na **barra de menu**, com janela para redes, preferências e diagnóstico.
-- Busca de redes em **2,4 GHz e 5 GHz**, conforme o suporte do driver.
-- Conexão a redes abertas e **WPA2-Personal com AES/CCMP**.
-- Exibição do estado da conexão, sinal, canal e endereços IP.
-- Gerenciamento de redes conhecidas, conexão automática e prioridades.
-- Senhas armazenadas no **Keychain do usuário**, após uma conexão bem-sucedida.
-- Preferências de reconexão, roaming, busca periódica e início com a sessão.
-- Serviço de conexão em segundo plano para manter a autenticação e a renovação das chaves WPA2.
-- Diagnóstico da conexão e verificação opcional de acesso à internet pela interface Ath10k.
-
-O aplicativo usa a interface de rede exposta pela Ath10kMac. O suporte atual é para redes abertas e WPA2-Personal; WPA3/SAE e autenticação Enterprise/EAP ainda não estão disponíveis.
-
-### Instalação e uso
-
-1. Instale e carregue o driver **[Ath10kMac](https://github.com/jonasw8/Ath10kMac)**.
-2. Obtenha uma cópia compilada de **Ath10k Connectivity.app**, ou compile o projeto conforme as instruções abaixo.
-3. Copie o aplicativo para a pasta **Aplicativos** e abra-o com dois cliques pelo Finder.
-4. Use o ícone de Wi-Fi na barra de menu para selecionar uma rede e conectar. Informe a senha quando necessário.
-5. Ajuste a conexão automática e o início com a sessão nas preferências, se desejar.
-
-O aplicativo funciona na sessão do usuário. **Execute o app e seus scripts de instalação sem sudo.**
-
-Fechar a janela mantém o aplicativo na barra de menu e preserva a conexão. Para reabrir a janela, use a opção de redes, preferências e diagnóstico no menu, ou dê dois cliques no aplicativo novamente.
-
-Com o serviço de conexão ativo, **Sair do Ath10k Connectivity** encerra a interface e mantém a conexão no serviço. Para encerrar a conexão, use **Desconectar**.
-
-### Redes conhecidas e prioridades
-
-As redes são salvas após uma conexão bem-sucedida. As senhas ficam no Keychain; os perfis e as preferências ficam nas configurações do usuário.
-
-Cada rede conhecida possui uma prioridade de **0 a 100**. Uma prioridade maior aumenta a preferência por essa rede na conexão automática. Em caso de empate, o sinal mais forte tem preferência.
-
-Ao desconectar ou cancelar uma conexão manualmente, a conexão automática fica pausada. Use **Retomar conexão automática** para ativá-la novamente.
-
-### Idiomas
-
-Idiomas disponíveis:
-
-- **Português brasileiro** — `pt-BR`.
-- **Inglês** — `en`.
-- **Espanhol** — `es`.
-
-O idioma segue a preferência do aplicativo no macOS, com inglês como idioma de fallback. Para alterar apenas o idioma deste app, use **Ajustes do Sistema → Geral → Idioma e Região → Aplicativos**.
-
-Depois da alteração, encerre e abra novamente o aplicativo. A aplicação de um novo idioma ao serviço reinicia a conexão. Nomes de redes, senhas e perfis salvos são preservados.
-
-### Compilação
-
-Requer **Xcode 16 ou posterior**, em uma versão compatível do macOS, e **Python 3**.
-
-Na pasta do projeto, execute:
-
-```sh
-sh scripts/build-app.sh
-```
-
-O script compila o aplicativo em Debug, aplica assinatura ad-hoc e confere o bundle. O produto é gerado em:
-
-```text
-build/Build/Products/Debug/Ath10k Connectivity.app
-```
-
-Para instalar o produto compilado:
-
-```sh
-sh scripts/install-app.sh
-```
-
-Ao atualizar, use **Sair do Ath10k Connectivity** antes da instalação. O instalador substitui o aplicativo, reinicia o serviço e abre a nova versão. A conexão Wi-Fi será reiniciada.
-
-Se a pasta Aplicativos exigir autorização, encerre a interface, execute `sh scripts/uninstall-agent.sh`, copie o novo aplicativo pelo Finder e abra-o novamente.
-
-Para compilar e verificar Debug e Release, incluindo os recursos de tradução:
-
-```sh
-sh scripts/validate-macos.sh
-```
-
-### Serviço de conexão
-
-O serviço é registrado automaticamente para o usuário atual. Ele mantém a conexão mesmo quando a interface do aplicativo está fechada.
-
-Para remover o serviço, encerre a interface e execute, na pasta do projeto:
-
-```sh
-sh scripts/uninstall-agent.sh
-```
-
-Isso encerra a conexão e remove o registro do serviço. Ao abrir o aplicativo novamente, o serviço será registrado outra vez.
-
-### Relatos de problemas
-
-Se o aplicativo estiver aguardando a Ath10kMac, confirme que a kext está carregada e que a placa é reconhecida pelo driver.
-
-Ao abrir uma issue, informe a versão do macOS, do aplicativo e da kext, o modelo da placa e os passos para reproduzir o problema. Inclua o diagnóstico do app quando possível.
-
-A opção de copiar diagnóstico omite SSID, BSSID, IP e senhas. Revise também capturas de tela e outros logs antes de publicá-los, pois eles podem mostrar informações da sua rede.
-
-### Agradecimentos
-
-- **[OpenIntelWireless](https://github.com/OpenIntelWireless)**, pelo **[HeliPort](https://github.com/OpenIntelWireless/HeliPort)** e pelo **[itlwm](https://github.com/OpenIntelWireless/itlwm)**, referências para aplicativos de conexão e drivers Wi-Fi no macOS.
-- **[acidanthera](https://github.com/acidanthera)**, pelo **[MacKernelSDK](https://github.com/acidanthera/MacKernelSDK)** utilizado no driver Ath10kMac.
-- **Qualcomm / Qualcomm Atheros** e os desenvolvedores do **ath10k do Linux**, pelos drivers, firmwares e pela lógica que serviram de referência para a Ath10kMac.
-- **Davi**, por disponibilizar o notebook com a **QCA6174** utilizado nos testes do driver.
-- Todos que contribuírem com testes, traduções, relatos de problemas e melhorias.
-
+A pasta preview contém uma ilustração em claro/escuro. Ela não é uma captura do app compilado. A lista desta revisão está em CHANGED-FILES-2.0.0.txt.

@@ -1,44 +1,103 @@
 import SwiftUI
 import AppKit
+import Combine
 
 @MainActor
-final class AppDelegate: NSObject, NSApplicationDelegate {
-    // One GUI model, shared by the status menu and the retained main window.
+final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private(set) lazy var model = NetworkModel()
-    private var mainWindowController: NSWindowController?
+    private var statusPanel: StatusPanelController?
+    private var panelControllers: [AppPanel: NSWindowController] = [:]
+    private var statusUpdates: AnyCancellable?
+    private var launchInBackground = false
 
+    func applicationWillFinishLaunching(_ notification: Notification) { captureLaunchOrigin() }
     func applicationDidFinishLaunching(_ notification: Notification) {
+        captureLaunchOrigin()
         NSApp.setActivationPolicy(.accessory)
-        showMainWindow()
+        _ = model
+        prepareStatusPanel()
+        if !launchInBackground { showMainWindow() }
+        else { NSLog("Ath10k Connectivity: background launch; panel remains closed") }
     }
+    private func captureLaunchOrigin() {
+        launchInBackground = launchInBackground || AppLaunchPolicy.startsInBackground(
+            arguments: CommandLine.arguments, event: NSAppleEventManager.shared().currentAppleEvent)
+    }
+    private func prepareStatusPanel() {
+        guard statusPanel == nil else { return }
+        let panel = StatusPanelController()
+        panel.setContent(CompactNetworkPanel(model: model,
+            open: { [weak self] in self?.showPanel($0) },
+            showAbout: { [weak self] in self?.showAbout() }))
+        panel.setEnabled(model.wifiEnabled)
+        statusPanel = panel
+        statusUpdates = model.$wifiEnabled.removeDuplicates().sink { [weak panel] enabled in
+            Task { @MainActor in panel?.setEnabled(enabled) }
+        }
+        prepareApplicationMenu()
+    }
+    private func prepareApplicationMenu() {
+        let menu = NSMenu()
+        let root = NSMenuItem()
+        let application = NSMenu()
+        let about = NSMenuItem(title: L10n.text("Sobre Ath10k Connectivity"), action: #selector(showAboutAction(_:)), keyEquivalent: "")
+        about.target = self
+        application.addItem(about)
+        application.addItem(.separator())
+        application.addItem(NSMenuItem(title: L10n.text("Fechar janela"), action: #selector(NSWindow.performClose(_:)), keyEquivalent: "w"))
+        application.addItem(NSMenuItem(title: L10n.text("Sair do Ath10k Connectivity"), action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q"))
+        root.submenu = application
+        menu.addItem(root)
+        NSApp.mainMenu = menu
+    }
+    func applicationShouldOpenUntitledFile(_ sender: NSApplication) -> Bool { false }
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows: Bool) -> Bool {
+        if AppLaunchPolicy.isAutomaticEvent(NSAppleEventManager.shared().currentAppleEvent) { return false }
         showMainWindow()
-        // The explicit window above has handled the Finder's reopen event.
         return false
     }
     func showMainWindow() {
-        if mainWindowController == nil {
-            let window = NSWindow(
-                contentRect: NSRect(x: 0, y: 0, width: 800, height: 700),
-                styleMask: [.titled, .closable, .miniaturizable, .resizable],
-                backing: .buffered, defer: false)
-            window.title = "Ath10k Connectivity"
-            window.identifier = NSUserInterfaceItemIdentifier("Ath10kConnectivityMainWindow")
+        // Launch and Finder reopening use the actual status panel. No separate
+        // transparent NSWindow, empty ScrollView or saved title-bar frame.
+        prepareStatusPanel()
+        statusPanel?.show()
+    }
+    @objc private func showAboutAction(_ sender: Any?) { showAbout() }
+    func showAbout() { statusPanel?.close(); AppAbout.show() }
+    func showPanel(_ panel: AppPanel) {
+        statusPanel?.close()
+        if panelControllers[panel] == nil {
+            let size: NSSize
+            switch panel {
+            case .connection: size = NSSize(width: 560, height: 500)
+            case .knownNetworks: size = NSSize(width: 600, height: 480)
+            case .preferences: size = NSSize(width: 620, height: 620)
+            case .diagnostics: size = NSSize(width: 680, height: 480)
+            }
+            let window = NSWindow(contentRect: NSRect(origin: .zero, size: size),
+                                  styleMask: [.titled, .closable, .miniaturizable, .resizable],
+                                  backing: .buffered, defer: false)
+            window.title = panel.title
+            window.identifier = NSUserInterfaceItemIdentifier("Ath10kConnectivity." + panel.rawValue)
             window.isReleasedWhenClosed = false
             window.isRestorable = false
-            window.contentViewController = NSHostingController(rootView: ContentView(model: model))
-            window.contentMinSize = NSSize(width: 760, height: 640)
-            if !window.setFrameUsingName("Ath10kConnectivityMainWindow") { window.center() }
-            window.setFrameAutosaveName("Ath10kConnectivityMainWindow")
-            mainWindowController = NSWindowController(window: window)
+            window.delegate = self
+            window.contentViewController = NSHostingController(
+                rootView: ContentView(model: model, panel: panel, open: showPanel))
+            window.center()
+            panelControllers[panel] = NSWindowController(window: window)
         }
-        guard let controller = mainWindowController, let window = controller.window else { return }
+        guard let controller = panelControllers[panel], let window = controller.window else { return }
         if window.isMiniaturized { window.deminiaturize(nil) }
         NSApp.unhide(nil)
         controller.showWindow(nil)
         NSApp.activate(ignoringOtherApps: true)
         window.makeKeyAndOrderFront(nil)
-        NSLog("Ath10k Connectivity: GUI window visible=%d", window.isVisible ? 1 : 0)
+    }
+    func windowWillClose(_ notification: Notification) {
+        if let window = notification.object as? NSWindow, window === panelControllers[.connection]?.window {
+            model.password = ""; model.hiddenSSID = ""; model.credentialMessage = ""
+        }
     }
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
         if !model.usesAgent && (model.canDisconnect || model.canCancel) {
@@ -51,27 +110,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         return .terminateNow
     }
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }
-    func applicationWillTerminate(_ notification: Notification) { model.shutdown() }
-}
-
-@MainActor
-struct Ath10k_ConnectivityApp: App {
-    @NSApplicationDelegateAdaptor(AppDelegate.self) var delegate
-    var body: some Scene {
-        MenuBarExtra {
-            AthMenu(model: delegate.model, openMain: delegate.showMainWindow)
-        } label: {
-            AthMenuLabel(model: delegate.model)
-        }
-    }
-}
-
-@MainActor
-struct AthMenuLabel: View {
-    @ObservedObject var model: NetworkModel
-    var body: some View {
-        Label("Ath10k Connectivity", systemImage: model.linkUp ? "wifi" : "wifi.slash")
-            .labelStyle(.iconOnly)
+    func applicationWillTerminate(_ notification: Notification) {
+        statusUpdates?.cancel()
+        statusPanel?.invalidate()
+        model.shutdown()
     }
 }
 
@@ -80,37 +122,11 @@ enum ConnectivityMain {
     @MainActor static func main() {
         if CommandLine.arguments.contains("--agent") { ConnectionAgentServer.run() }
         else {
-            NSLog("Ath10k Connectivity: starting GUI")
-            Ath10k_ConnectivityApp.main()
+            let application = NSApplication.shared
+            let delegate = AppDelegate()
+            application.setActivationPolicy(.accessory)
+            application.delegate = delegate
+            withExtendedLifetime(delegate) { application.run() }
         }
-    }
-}
-
-@MainActor
-struct AthMenu: View {
-    @ObservedObject var model: NetworkModel
-    let openMain: @MainActor () -> Void
-    var body: some View {
-        Text(model.linkUp ? model.connectedSSID : L10n.text("Wi-Fi desconectado"))
-        if model.linkUp {
-            Text(model.addresses.ipv4.first ?? (model.addresses.ipv6.first ?? L10n.text("Aguardando endereço IP…")))
-            Text(model.internet.localizedDescription)
-            Button(L10n.text("Desconectar")) { model.disconnect() }.disabled(!model.canDisconnect)
-        } else if model.canCancel { Button(L10n.text("Cancelar conexão")) { model.cancel() } }
-        Divider()
-        ForEach(Array(model.sortedNetworks.prefix(20))) { network in
-            Button {
-                if !model.connectFromMenu(network) { openMain() }
-            } label: {
-                Label(L10n.format("%@ · %@ · canal %ld", network.name, network.band, network.channel), systemImage: network.secure ? "lock.fill" : "wifi")
-            }.disabled(!network.connectable)
-        }
-        if model.networks.isEmpty { Text(model.scanning ? L10n.text("Pesquisando redes…") : L10n.text("Nenhuma rede disponível")) }
-        Button(model.scanning ? L10n.text("Cancelar busca") : L10n.text("Pesquisar redes")) { model.refresh() }.disabled(!model.available)
-        if model.autoJoinPaused { Button(L10n.text("Retomar conexão automática")) { model.resumeAutoJoin() } }
-        Divider()
-        Button(L10n.text("Redes, preferências e diagnóstico…")) { openMain() }
-        Button(L10n.text("Sobre Ath10k Connectivity")) { NSApp.orderFrontStandardAboutPanel(nil); NSApp.activate(ignoringOtherApps: true) }
-        Button(L10n.text("Sair do Ath10k Connectivity")) { NSApp.terminate(nil) }
     }
 }

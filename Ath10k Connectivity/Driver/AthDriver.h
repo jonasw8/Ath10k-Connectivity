@@ -31,6 +31,7 @@ NS_ASSUME_NONNULL_BEGIN
 @property(nonatomic) NSInteger signalDbm;
 @property(nonatomic) NSInteger channelWidth;
 @property(nonatomic) NSInteger spatialStreams;
+@property(nonatomic, copy) NSString *connectionPHY;
 @property(nonatomic, readonly) BOOL sessionActive;
 @property(nonatomic, readonly) BOOL sessionFailed;
 - (void)start;

@@ -4,7 +4,7 @@ cd "$(dirname "$0")/.."
 [ "$(uname -s)" = Darwin ] || { echo 'Execute na sessão do usuário no macOS.' >&2; exit 1; }
 [ "$(id -u)" -ne 0 ] || { echo 'Execute sem sudo na sessão do usuário.' >&2; exit 1; }
 [ "$#" -le 1 ] || { echo 'Uso: install-app.sh [Debug|Release]' >&2; exit 1; }
-configuration=${1:-Debug}
+configuration=${1:-Release}
 case "$configuration" in Debug|Release) ;; *) echo 'Use Debug ou Release.' >&2; exit 1 ;; esac
 app="build/Build/Products/$configuration/Ath10k Connectivity.app"
 [ -d "$app" ] || { echo 'Compile primeiro: ./scripts/build-app.sh' >&2; exit 1; }

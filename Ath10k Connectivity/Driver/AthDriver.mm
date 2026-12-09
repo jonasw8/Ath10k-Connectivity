@@ -6,6 +6,7 @@
 #import <Security/Security.h>
 #include "Ath10kControl.hpp"
 #include "ScanFreshness.hpp"
+#include "PollingPolicy.hpp"
 #include "Ath10kSupplicant.hpp"
 #import "AthDriver.h"
 #import "AthLocalization.h"
@@ -23,17 +24,22 @@ static NSString *macString(const uint8_t *b){return [NSString stringWithFormat:@
  io_connect_t _driver;
  io_service_t _service;
  AthSecurity::Supplicant<MacCrypto> _supplicant;
- uint8_t _pending[160], _pendingKeys[39]; size_t _pendingLength;
+ uint8_t _pending[160], _pendingKeys[39], _radioPeer[6]; size_t _pendingLength;
  uint32_t _keyOperation, _waitPhase, _generation;
- BOOL _session,_secure,_authorized,_m4Sent,_failed,_disconnecting,_held,_sleeping,_loaded;
+ BOOL _session,_secure,_authorized,_m4Sent,_failed,_disconnecting,_held,_sleeping,_loaded,_running;
  CFTimeInterval _openedAt,_connectedAt,_candidateAt,_jobAt,_retryAt,_lastRecovery,_recoveryWindow,_lastDiagnostics;
+ CFTimeInterval _fastPollUntil;
  NSUInteger _recoveryAttempts;
- NSString *_failureMessage,*_radioDiagnostics;
+ NSString *_failureMessage,*_radioDiagnostics,*_radioDiagnosticsBSSID;
 }
+- (void)updatePollingTimer;
+- (void)requestFastPolling;
+- (void)tick:(NSTimer *)timer;
+- (void)pollDriver;
 @end
 @implementation AthDriver
 -(instancetype)init {
- if((self=[super init])){self.status=AthL(@"Procurando a kext…");self.password=@"";self.hiddenSSID=@"";self.diagnostics=AthL(@"Sem comunicação com o driver.");self.networks=@[];self.selectedIndex=-1;self.editingEnabled=YES;self.interfaceName=@"";self.connectedSSID=@"";self.connectedBSSID=@"";self.driverVersion=@"";self.signalDbm=INT32_MIN;_rows=[NSMutableArray array];}return self;
+ if((self=[super init])){self.status=AthL(@"Procurando a kext…");self.password=@"";self.hiddenSSID=@"";self.diagnostics=AthL(@"Sem comunicação com o driver.");self.networks=@[];self.selectedIndex=-1;self.editingEnabled=YES;self.interfaceName=@"";self.connectedSSID=@"";self.connectedBSSID=@"";self.driverVersion=@"";self.connectionPHY=@"";self.signalDbm=INT32_MIN;_rows=[NSMutableArray array];}return self;
 }
 -(BOOL)sessionActive{return _session;}
 -(BOOL)sessionFailed{return _failed;}
@@ -52,11 +58,31 @@ static NSString *macString(const uint8_t *b){return [NSString stringWithFormat:@
 -(void)closeDriver {
  [self clearSession];if(_driver){IOServiceClose(_driver);_driver=0;}if(_service){IOObjectRelease(_service);_service=0;}
  self.available=NO;self.linkUp=NO;self.scanning=NO;self.canConnect=NO;self.canDisconnect=NO;self.canCancel=NO;self.editingEnabled=YES;
- self.interfaceName=@"";_loaded=NO;_scanFreshness={};self.scanSucceeded=NO;_retryAt=CFAbsoluteTimeGetCurrent()+2;_radioDiagnostics=nil;_lastDiagnostics=0;
+ self.interfaceName=@"";self.connectionPHY=@"";memset(_radioPeer,0,sizeof(_radioPeer));_loaded=NO;_scanFreshness={};self.scanSucceeded=NO;_retryAt=CFAbsoluteTimeGetCurrent()+2;_radioDiagnostics=nil;_radioDiagnosticsBSSID=nil;_lastDiagnostics=0;
 }
 -(void)start {
- if(!_timer){_timer=[NSTimer timerWithTimeInterval:0.1 target:self selector:@selector(tick:) userInfo:nil repeats:YES];[[NSRunLoop mainRunLoop] addTimer:_timer forMode:NSRunLoopCommonModes];}
+ _running=YES;
  [self openDriver];
+ [self requestFastPolling];
+}
+-(void)updatePollingTimer {
+ AthApp::DriverPollingState state{};
+ state.running=_running;state.sleeping=_sleeping;state.driverOpen=_driver!=0;
+ state.urgent=[NSProcessInfo processInfo].systemUptime<_fastPollUntil;state.scanning=self.scanning;
+ state.session=_session;state.secure=_secure;state.linkUp=self.linkUp;state.authorized=_authorized;
+ state.disconnecting=_disconnecting;
+ state.securityBusy=_pendingLength || _keyOperation || _waitPhase || _held || _jobAt || _supplicant.pairwisePending();
+ NSTimeInterval interval=AthApp::driverPollingInterval(state);
+ if(interval==0){[_timer invalidate];_timer=nil;return;}
+ if(_timer && _timer.timeInterval==interval)return;
+ [_timer invalidate];
+ _timer=[NSTimer timerWithTimeInterval:interval target:self selector:@selector(tick:) userInfo:nil repeats:YES];
+ _timer.tolerance=AthApp::driverPollingTolerance(interval);
+ [[NSRunLoop mainRunLoop] addTimer:_timer forMode:NSRunLoopCommonModes];
+}
+-(void)requestFastPolling {
+ _fastPollUntil=[NSProcessInfo processInfo].systemUptime+1;
+ [self updatePollingTimer];
 }
 -(void)openDriver {
  if(_driver||_sleeping)return;
@@ -64,7 +90,7 @@ static NSString *macString(const uint8_t *b){return [NSString stringWithFormat:@
  if(!_service){self.status=AthL(@"Aguardando Ath10kMac. As redes aparecerão quando a kext estiver disponível.");_retryAt=CFAbsoluteTimeGetCurrent()+2;return;}
  kern_return_t r=IOServiceOpen(_service,mach_task_self(),AthControl::clientType,&_driver);
  if(r){IOObjectRelease(_service);_service=0;_driver=0;self.status=[NSString stringWithFormat:AthL(@"Não foi possível abrir a kext (0x%x). Confira a versão e se outro app mantém a sessão."),r];_retryAt=CFAbsoluteTimeGetCurrent()+2;return;}
- self.available=YES;_openedAt=CFAbsoluteTimeGetCurrent();[self findInterface];
+ self.available=YES;_openedAt=CFAbsoluteTimeGetCurrent();[self findInterface];[self requestFastPolling];
 }
 -(void)findInterface {
  if(!_service)return;io_iterator_t iterator=0;
@@ -95,6 +121,7 @@ static NSString *macString(const uint8_t *b){return [NSString stringWithFormat:@
 }
 -(BOOL)refresh {
  if(!_driver)return NO;
+ [self requestFastPolling];
  if(!self.extensionsAvailable){AthControl::Response st{};if(![self call:AthControl::Status request:nullptr response:&st] && (st.flags&2))[self loadRows:st];self.status=AthL(@"Esta kext oferece somente o cache inicial. Scan novo requer Ath10kMac 0.0.73.");return NO;}
  if(self.scanning){AthControl::Request q{};q.index=1;[self call:AthControl::Scan request:&q response:nullptr];return NO;}
  kern_return_t r=[self call:AthControl::Scan request:nullptr response:nullptr];
@@ -104,6 +131,7 @@ static NSString *macString(const uint8_t *b){return [NSString stringWithFormat:@
 }
 -(void)connect {
  if(!self.canConnect||self.selectedIndex<0||(NSUInteger)self.selectedIndex>=_rows.count)return;
+ [self requestFastPolling];
  NSMutableData *row=[_rows[(NSUInteger)self.selectedIndex] mutableCopy];uint8_t *b=(uint8_t *)row.mutableBytes;
  uint16_t rsn=AthSecurity::le16(b+42);BOOL hidden=!b[0] || (row.length>=52u+rsn && (read32(b+48+rsn)&2));
  NSString *selectedSSID=self.networks[(NSUInteger)self.selectedIndex][@"ssid"];
@@ -133,12 +161,14 @@ static NSString *macString(const uint8_t *b){return [NSString stringWithFormat:@
 }
 -(void)cancel {
  if(!_session||_disconnecting)return;
+ [self requestFastPolling];
  kern_return_t r=[self call:self.extensionsAvailable?AthControl::Cancel:AthControl::Disconnect request:nullptr response:nullptr];
  if(r){self.status=[NSString stringWithFormat:AthL(@"Não foi possível cancelar (0x%x)."),r];return;}
  _disconnecting=YES;_supplicant.reset();AthSecurity::wipe(_pending,sizeof(_pending));AthSecurity::wipe(_pendingKeys,sizeof(_pendingKeys));_pendingLength=0;_keyOperation=0;self.status=AthL(@"Cancelando e liberando a sessão no firmware…");
 }
 -(void)disconnect {
  if(_disconnecting || !_session)return;
+ [self requestFastPolling];
  if(!self.canDisconnect){[self cancel];return;}
  kern_return_t r=[self call:AthControl::Disconnect request:nullptr response:nullptr];
  if(r){self.status=[NSString stringWithFormat:AthL(@"Não foi possível desconectar (0x%x)."),r];return;}
@@ -154,18 +184,24 @@ static NSString *macString(const uint8_t *b){return [NSString stringWithFormat:@
  CFTimeInterval now=CFAbsoluteTimeGetCurrent();if(now-_lastRecovery<20)return;
  if(now-_recoveryWindow>300){_recoveryWindow=now;_recoveryAttempts=0;}
  if(_recoveryAttempts>=3){self.status=AthL(@"Recuperação pausada após três tentativas. Consulte o diagnóstico e reinicie o computador se necessário.");return;}
+ [self requestFastPolling];
  _lastRecovery=now;
  kern_return_t r=[self call:AthControl::Restart request:nullptr response:nullptr];
  if(!r){_lastRecovery=now;++_recoveryAttempts;[self closeDriver];self.status=AthL(@"Recuperando o driver; aguardando a nova interface…");}
  else self.status=[NSString stringWithFormat:AthL(@"Recuperação recusada (0x%x): suspensão, outra sessão ou DMA não liberado. Consulte o diagnóstico."),r];
 }
--(void)suspend {_sleeping=YES;}
--(void)resume {_sleeping=NO;_retryAt=0;}
+-(void)suspend {_sleeping=YES;[self updatePollingTimer];}
+-(void)resume {_sleeping=NO;_retryAt=0;[self requestFastPolling];[self tick:nil];}
 -(void)loadRadioDiagnostics:(CFTimeInterval)now {
- if(!_service || (now-_lastDiagnostics<1 && _radioDiagnostics))return;
+ NSString *identity=self.linkUp?self.connectedBSSID:@"";
+ const BOOL changed=![_radioDiagnosticsBSSID isEqualToString:identity];
+ if(!_service || (!changed && now-_lastDiagnostics<5 && _radioDiagnostics))return;
+ _radioDiagnosticsBSSID=[identity copy];
  _lastDiagnostics=now;CFMutableDictionaryRef properties=nullptr;
- if(IORegistryEntryCreateCFProperties(_service,&properties,kCFAllocatorDefault,0) || !properties){_radioDiagnostics=@"";return;}
+ if(IORegistryEntryCreateCFProperties(_service,&properties,kCFAllocatorDefault,0) || !properties){self.connectionPHY=@"";_radioDiagnostics=@"";return;}
  NSDictionary *values=(__bridge_transfer NSDictionary *)properties;
+ id phy=values[@"Ath10kConnectionPHY"];
+ self.connectionPHY=self.linkUp && [phy isKindOfClass:NSString.class] && [phy length]<=24?phy:@"";
  NSNumber *(^number)(NSString *)=^NSNumber *(NSString *key){id value=values[key];return [value isKindOfClass:NSNumber.class]?value:nil;};
  if(!number(@"Ath10kQoSEnabled")){_radioDiagnostics=@"";return;}
  NSMutableString *text=[NSMutableString stringWithFormat:AthL(@"\nQoS %@ · EDCA contador %@ · atualizações %@\nTX BE/BK/VI/VO %@/%@/%@/%@ · admissão descartada %@"),
@@ -186,12 +222,18 @@ static NSString *macString(const uint8_t *b){return [NSString stringWithFormat:@
  _radioDiagnostics=text;
 }
 -(void)tick:(NSTimer *)timer {
- (void)timer;if(_sleeping)return;CFTimeInterval now=CFAbsoluteTimeGetCurrent();
+ (void)timer;[self pollDriver];[self updatePollingTimer];
+}
+-(void)pollDriver {
+ if(_sleeping || !_running)return;CFTimeInterval now=CFAbsoluteTimeGetCurrent();
  if(!_driver){if(now>=_retryAt)[self openDriver];return;}
  AthControl::Response st{};if([self call:AthControl::Status request:nullptr response:&st]){[self closeDriver];self.status=AthL(@"Comunicação interrompida. Aguardando o driver…");return;}
+ const BOOL wasLinkUp=self.linkUp;
  self.extensionsAvailable=(st.flags&512)!=0;self.linkUp=(st.flags&4)!=0;self.scanning=(st.flags&256)!=0;
- uint32_t infoBits=0;BOOL scanTerminalFailure=NO;AthControl::Response info{};
+ if(wasLinkUp!=self.linkUp){self.connectionPHY=@"";_radioDiagnosticsBSSID=nil;}
+ uint32_t infoBits=0;BOOL scanTerminalFailure=NO,radioInfoValid=NO;AthControl::Response info{};
  if(self.extensionsAvailable && ![self call:AthControl::Info request:nullptr response:&info] && info.length>=84){
+  radioInfoValid=YES;
   uint32_t capabilities=read32(info.data);self.radioOptionsAvailable=(capabilities&64)!=0;self.hiddenSSIDAvailable=(capabilities&128)!=0;self.stationDFSAvailable=(capabilities&256)!=0;
   if(self.radioOptionsAvailable && info.length>=108 && ((read32(info.data+84)&1)!=0)!=self.powerSaving){AthControl::Request q{};q.index=self.powerSaving?1:0;[self call:AthControl::RadioOptions request:&q response:nullptr];}
   uint32_t gen=read32(info.data+4);
@@ -199,9 +241,10 @@ static NSString *macString(const uint8_t *b){return [NSString stringWithFormat:@
   if(_scanFreshness.observe(gen,(scanFlags&1)!=0,(scanFlags&2)!=0,(scanFlags&4)!=0)){[self loadRows:st];_generation=gen;++self.scanCompletionSerial;}
   self.scanSucceeded=_scanFreshness.valid;scanTerminalFailure=(scanFlags&1) && (scanFlags&6);
   self.channel=read32(info.data+8);self.signalDbm=(int32_t)read32(info.data+12);self.channelWidth=read32(info.data+16);self.spatialStreams=read32(info.data+20);infoBits=read32(info.data+28);
-  if(self.linkUp && !self.connectedSSID.length && info.data[32]<=32){self.connectedSSID=[[NSString alloc] initWithBytes:info.data+33 length:info.data[32] encoding:NSUTF8StringEncoding]?:AthL(@"Rede associada");self.connectedBSSID=macString(st.bssid);}
+  if(self.linkUp && info.data[32]<=32 && (!self.connectedSSID.length || memcmp(_radioPeer,st.bssid,6))){self.connectedSSID=[[NSString alloc] initWithBytes:info.data+33 length:info.data[32] encoding:NSUTF8StringEncoding]?:AthL(@"Rede associada");self.connectedBSSID=macString(st.bssid);memcpy(_radioPeer,st.bssid,6);}
   char version[17]{};memcpy(version,info.data+68,16);self.driverVersion=[NSString stringWithUTF8String:version]?:@"";
  }else if(!_loaded && (st.flags&2)){[self loadRows:st];self.scanSucceeded=YES;++self.scanCompletionSerial;}
+ if(!radioInfoValid){self.channel=0;self.channelWidth=0;self.spatialStreams=0;}
  if(!self.interfaceName.length && now-_openedAt>1)[self findInterface];
  self.diagnostics=[NSString stringWithFormat:AthL(@"App %@ · ABI %u · Kext %@\nRuntime %@ · Scan %@ (geração %u)\nInterface %@ · Link %@ · Associação %u · Segurança %u\nCanal %ld · largura %ld MHz · NSS %ld · RSSI estimado %ld dBm\nRedes %u · Estado %s"),[[NSBundle mainBundle] objectForInfoDictionaryKey:@"CFBundleShortVersionString"] ?: @"—",st.version,self.driverVersion,(st.flags&1)?AthL(@"ativo"):AthL(@"parado"),self.scanning?AthL(@"em curso"):(scanTerminalFailure?AthL(@"falhou/cancelado"):((st.flags&2)?AthL(@"concluído"):AthL(@"inicial"))),_generation,self.interfaceName,self.linkUp?AthL(@"ativo"):AthL(@"inativo"),st.stage,st.phase,(long)self.channel,(long)self.channelWidth,(long)self.spatialStreams,(long)self.signalDbm,st.count,st.error];
  if(info.length>=108)self.diagnostics=[self.diagnostics stringByAppendingFormat:AthL(@"\nEconomia STA %@ · TX %.1f dBm · limite AP %u dB · perdas do AP %u"),(read32(info.data+84)&2)?AthL(@"ativa"):AthL(@"desativada"),read32(info.data+92)/2.0,read32(info.data+96),read32(info.data+88)];
@@ -263,5 +306,5 @@ static NSString *macString(const uint8_t *b){return [NSString stringWithFormat:@
  if(self.linkUp){_authorized=YES;self.status=AthL(@"Associado. Verificando o endereço IP da interface…");}
  else self.status=[NSString stringWithFormat:AthL(@"Conectando… associação %u, segurança %u."),st.stage,st.phase];
 }
--(void)shutdown {[_timer invalidate];_timer=nil;if(_session&&self.extensionsAvailable)[self call:AthControl::Cancel request:nullptr response:nullptr];[self closeDriver];}
+-(void)shutdown {_running=NO;[_timer invalidate];_timer=nil;if(_session&&self.extensionsAvailable)[self call:AthControl::Cancel request:nullptr response:nullptr];[self closeDriver];}
 @end
